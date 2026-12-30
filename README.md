@@ -32,6 +32,7 @@ Hold the back button, say it in your own words, let go. English and German.
 | **Remember** | "Remember, the code is 4711." "What was the code?" "Forget that." | keeps notes for the running game and about you, without leaving the game |
 | **Hints** | "I'm stuck." "What do I have to do here?" "What does it say there?" | looks at the game and gives a small hint first, the solution only if you ask for it |
 | **A game that does not start** | "Why won't it start?" "It keeps crashing." | reads the error messages and what was updated since, asks ProtonDB and Valve's Deck test, names the likely reason; can try the game once without its launch options, remove them and put them back |
+| **A game that hangs** | "The game hangs." | watches for some seconds whether it still does anything, closes it after your Yes, and names the cause if it knows it (so far one: LSFG-VK together with vkBasalt) |
 | **Performance** | "Set it to 40 fps." "Limit it to 8 watts." "Undo that." | changes frame rate and power limit, only for the running game |
 | **Games** | "Start Hades." "Close the game." | starts and closes installed games |
 | **Find a setting** | "Where do I find night mode?" | shows the way and opens the page |
@@ -100,8 +101,8 @@ notes and menu are the same for all three.
 and fast model. If that one is retired, another Claude model steps in.
 
 The token use is marginal: over 112 questions we counted, an answer took about 170 tokens, plus some 8,500 read, nearly all of them from the cache. Unless, that is, you
-use Deck-o-Tron to write your memoirs, which I would strongly advise against, given its megalomaniac personality. The menu shows how much of your account's limits is
-used.
+use Deck-o-Tron to write your memoirs, which I would strongly advise against, given its megalomaniac personality. On a plain seat of a Claude Team plan,
+about 30 questions left both the session and the weekly limit at 0 % (during the holidays, when the limits were doubled). The menu shows how much is used.
 
 **OpenAI** and **an address of your own** are reached directly, through a small harness of our own, without Claude Code. In the menu under **Brain**:
 
@@ -137,7 +138,7 @@ model and its instructions.
 when we tried them:
 
 - For questions about battery, temperature, the running game, storage or the time it reads the state of the Deck itself and hands it to the model before the model
-  says a word.
+  says a word. If you say that the game hangs, it looks at the game first in the same way.
 - "Where is …?", "why won't it start?" and wishes about its own looks are not answered without a tool.
 - A figure with a unit, such as "58 %" or "forty minutes", in an answer for which no tool was used counts as a guess.
 - Characters of a script that nobody used, such as Chinese or Cyrillic, are not shown.
@@ -193,7 +194,7 @@ An early version by one person, so far used on one Steam Deck (LCD, SteamOS 3.10
 can change. It can be wrong: it says so when it guesses, but not always. It needs the internet, unless the brain is at home. With every question roughly 5,000 tokens
 of instructions and tool descriptions go along (counted with one model), which matters if a provider bills you by use.
 
-Not tried so far: a Deck that is not mine, OpenAI as the brain, a Deck that never had Claude Code, and
+Not tried so far: the repair of a hanging game from start to end (seeing the hang and closing the game worked), a Deck that is not mine, OpenAI as the brain, a Deck that never had Claude Code, and
 an update downloaded from GitHub (the update button was tried once, with a local file).
 
 ## Disclaimer

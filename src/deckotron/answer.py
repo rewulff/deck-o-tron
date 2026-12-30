@@ -157,7 +157,7 @@ def _english_hours(m: re.Match) -> str:
 
 # English names the way the German voice has to read them, chosen by letting our own recogniser write them down. Piper takes [[…]] as phonetic script.
 _NAMES = [(re.compile(rf"\b{name}\b", re.I), sound) for name, sound in {
-    r"Proton\s?DB": "[[pʁˈoːtɔn deːbˈeː]]", "Valve": "[[vˈɛlf]]", "LSFG(-VK)?": "El-Ess-Eff-Geh", "Lossless Scaling": "Loss-less Skäjling",
+    r"Proton\s?DB": "[[pʁˈoːtɔn deːbˈeː]]", "Valve": "[[vˈɛlf]]", "LSFG(-VK)?": "El-Ess-Eff-Geh", "vkBasalt": "Fau-Kah-Basalt", "Lossless Scaling": "Loss-less Skäjling",
     "Steam": "Stiem"}.items()]
 
 # Units the engines spell out letter by letter. Plain integers are left to the engine.

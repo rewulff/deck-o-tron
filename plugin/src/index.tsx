@@ -61,7 +61,7 @@ async function work(id: number, action: string, values: any) {
       read: hands.read,
       apply: () => hands.apply(values),
       start: () => hands.start(String(values.game_id)),
-      stop: () => hands.stop(String(values.game)),
+      stop: () => hands.stop(String(values.game), values.force === true, values.game_id && String(values.game_id)),
       launch_options: () => hands.launchOptions(values.appid, values.wanted, values.expected),
       open: () => hands.open(String(values.page)),
       plugins: hands.plugins,

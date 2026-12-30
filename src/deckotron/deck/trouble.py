@@ -5,7 +5,7 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
-from . import status
+from . import hang, status
 
 UPDATE_NEEDED, FILES_MISSING, FILES_CORRUPT, UPDATE_RUNNING, UPDATE_PAUSED, UPDATE_STARTED = 2, 32, 128, 256, 512, 1024
 SHORT_S, GOOD_S, TAIL = 60, 60, 4_000_000
@@ -24,6 +24,12 @@ CAUSES = ((re.compile(r"lsfg-vk: .*error|Shader not found: \w+\[\d+\]", re.I),
            "the game and Proton are not the reason. Simplest: leave the add-on out. To keep frame generation, all of this is needed: choose the branch "
            "lsfg-vk of Lossless Scaling in Steam, install LSFG-VK 0.15.0 or newer from its GitHub page (the Decky store may only have an old one, and "
            "installing that again does not help), then switch every game on again in the plugin"),)
+
+
+# The same for a game that runs and does nothing: which add-ons were loaded together.
+HANGS = ((frozenset({"frame generation (LSFG-VK)", "vkBasalt"}),
+          "vkBasalt and LSFG-VK get in each other's way. Together they stop the game right at the start, and the screen stays black; the game itself is fine. The remedy: in the settings of "
+          "the Decky plugin LSFG-VK, for this game, under Workarounds, switch 'Disable vkBasalt' on. Say it like that: use these names, and always say where the switch is"),)
 
 
 def _tail(file: Path) -> str:
@@ -151,7 +157,7 @@ def compatibility_tool(home: Path, appid: int) -> dict:
     return {"tool": noted[-1][0], "chosen_by_user": False} if noted and noted[-1][0] else {}
 
 
-def facts(home: Path, appid: int, now: float | None = None, root: Path = Path("/")) -> dict:
+def facts(home: Path, appid: int, now: float | None = None, root: Path = Path("/"), watch=hang.watch) -> dict:
     now = time.time() if now is None else now
     out: dict = {"steam_game": appid < 1 << 31}
     for folder in status.folders(home):
@@ -183,6 +189,12 @@ def facts(home: Path, appid: int, now: float | None = None, root: Path = Path("/
                                "ran": ("still running" if playing and start == ran[-1][0] else "unknown") if end is None else f"{round(end - start)} s" if end - start < 180 else f"{round((end - start) / 60)} min"}
                               for start, end in ran]
         out["last_start_ended_within_a_minute"] = short = ran[-1][1] is not None and ran[-1][1] - ran[-1][0] < SHORT_S
+        if playing and (does := watch(appid, root)):
+            out["what_it_does_right_now"] = does
+            if does["state"].startswith("does nothing"):
+                out["it_hangs"] = True
+                if cause := next((meaning for together, meaning in HANGS if together <= set(does["add_ons_loaded"])), None):
+                    out["cause_found_in_the_log"] = cause
         if short:
             healthy = [s for other in everything.values() for s in other if s[1] and s[1] - s[0] >= GOOD_S]
             out["log_of_the_last_start"] = messages(home, ran, sorted(healthy))
@@ -202,6 +214,23 @@ def next_steps(facts: dict, others: dict) -> list[dict]:
 
     def step(why: str, **what) -> None:
         steps.append(what | {"why": why})
+    if does := facts.get("what_it_does_right_now"):
+        if facts.get("it_hangs"):
+            step("it uses neither the processor nor the graphics chip; if that has gone on for a minute, it will not come back by itself. Close it", tool="stop_game")
+            if cause and facts["steam_game"]:
+                step("right after that: this opens the plugin and shows in the bubble where 'Disable vkBasalt' is", tool="decky_plugin", name="Decky LSFG-VK", remedy="disable_vkbasalt")
+                step("only if they do not want to do it themselves: starts it once with vkBasalt switched off by a launch option of ours; if it runs, offer to keep it (the same call with "
+                     "action remove). It replaces the launch options they have", tool="launch_options", action="try_without", remedy="disable_vkbasalt")
+            elif options and facts["steam_game"]:
+                step("after that, offer one start without the extra. If it runs, the user can leave it out for good", tool="launch_options", action="try_without")
+            return steps + [{"topic": "game_compatibility_tool", "why": "if it hangs again without add-ons: another Proton version"}]
+        if does["state"].startswith("works"):
+            return [{"why": "it is busy, so wait some minutes first: the first start after an update can take long. Only if nothing has changed after that, close it (stop_game)"}]
+        if does["state"].startswith("cannot be told"):
+            return [{"why": "say honestly that you cannot see it. If the picture has not changed for a minute, offer to close it (stop_game); if it has only just started, wait half a minute first"}]
+        if does["state"] == "paused":
+            return [{"why": "Steam or a plugin has paused it; it goes on when that is taken back. Do not close it for that"}]
+        return [{"why": "it draws pictures and is not frozen as a whole. Ask what exactly is stuck; perhaps it waits for an input, such as a button or a window"}]
     if options and facts["steam_game"] and (cause or short):
         step(f"it is started with the add-on '{options}'" + ("" if cause else ", and add-ons are a common reason") + "; one start without it proves it",
              tool="launch_options", action="try_without")

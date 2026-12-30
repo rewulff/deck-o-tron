@@ -233,3 +233,24 @@ async def test_a_tool_call_written_as_text_is_not_shown(server):
     session = h.HarnessSession("P", address=address, model="m")
     assert (await ask(session, "Los"))[0] == "<say>Gut.</say>" and asked[1][0]["messages"][-1]["content"] == h.AS_TEXT
     await session.close()
+
+
+async def test_noted_is_not_said_in_talk_about_something_else(server):
+    address, script, asked = server
+    script += [words("<say>Lis Simon Leiter. Klingt wie ein Name.</say><show>Notiert als Name.</show><mood>amused</mood>")]
+    session = h.HarnessSession("P", address=address, model="m", unchanged="UNCHANGED")
+    said, _ = await ask(session, "Lis Simon Leiter.")
+    assert "Notiert" not in said and "UNCHANGED" in said and said.count("</say>") == 1
+
+
+@pytest.mark.parametrize("answer", ["<say>Startoption entfernt. Endlich Ruhe.</say>", "<say>Noted. A statue would do.</say>"])
+async def test_the_rest_may_be_removed_or_noted_as_a_joke(server, answer):
+    address, script, asked = server
+    script += [words(answer)]
+    assert (await ask(h.HarnessSession("P", address=address, model="m"), "Danke."))[0] == answer and len(asked) == 1
+
+
+@pytest.mark.parametrize("question,looks", [("Hilfe, das Spiel ist eingefroren.", True), ("Ich glaube, das Spiel hängt.", True), ("Der Bildschirm ist schwarz.", True), ("The game is frozen.", True),
+                                            ("Ich hänge hier fest.", False), ("I am stuck.", False), ("Starte das Spiel.", False), ("Mach deine Augen schwarz.", False)])
+def test_a_hanging_game_is_looked_at_before_the_model_is_asked(question, looks):
+    assert bool(h.HANGS.search(question)) == looks

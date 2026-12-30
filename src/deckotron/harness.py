@@ -49,6 +49,8 @@ _NO_NUMBER = re.compile(r"^(ein paar|paar|wie viele?|how many|some|few|many|viel
 STATE = re.compile(
     r"\b(akku\w*|batter\w*|(wie|zu|how|too) (warm|heiß|heiss|hot)|temperatur\w*|temperature|lüfter|(welches|was für ein|what|which) (spiel|game)|(läuft|running) (gerade|right now|now)|"
     r"(wie viel|wieviel|how much) (platz|speicher|space|storage)|wie spät|wie viel uhr|what time)\b", re.I)
+# The same for a game that hangs. Not "ich hänge fest", which is about a riddle.
+HANGS = re.compile(r"\b(spiel|game|es|it|bildschirm|screen)\b.*\b(hängt|hing|eingefroren|friert|schwarz|frozen|froze|freezes|hangs|hung|black)\b|\b(eingefroren|black screen)\b", re.I)
 # Here the model has to choose the tool, but it may not answer without one, whatever it thinks: a guess without a number would not be noticed.
 ABOUT_THE_DECK = re.compile(r"\b((wo finde|wo ist|wo stelle|wo kann|where (is|are|do|can)) .*|warum startet|why (won'?t|does)\b.* start\w*)\b", re.I)
 # Notes: "noted" and "deleted" may only be said when the tool has done it in this answer. Seen with DeepSeek-Flash on 2026-12-30: it said both and did neither.
@@ -56,6 +58,8 @@ ABOUT_NOTES = re.compile(r"\b(merk|notier|notiz|zettel|vergiss|vergess|lösch|st
 _WAS_IT = re.compile(r"\b(gemerkt|notiert|gelöscht|vergessen|gespeichert|aufgeschrieben|noted|remembered|forgotten|deleted|removed|erased|saved|written)\b", re.I)
 CLAIMS = {"remember": re.compile(r"\b(notiert|gemerkt|gespeichert|aufgeschrieben|noted|saved|remembered|written down)\b|\b(merke ich mir|ich merke mir(?! nur)|steht (jetzt|nun|ab jetzt)\b.*\bauf|i('ll| will) remember)\b", re.I),
           "forget": re.compile(r"\b(gelöscht|vergessen|gestrichen|entfernt|weg|deleted|forgotten|erased|removed|gone)\b", re.I)}
+# In any other talk, only what can mean nothing else: "removed" may be about launch options, and an English "Noted." is a joke.
+NOTED = re.compile(r"\b(notiert|gemerkt)\b|\bich merke mir(?! nur)\b|\b(notiz\w*|zettel) (ist |sind )?(gespeichert|gelöscht)\b|\bnotes? (is |are )?(saved|deleted)\b", re.I)
 _NOT = re.compile(r"\b(nicht|nichts|nie|noch nie|kein\w*|not|nothing|never|no|\w+n't)\b", re.I)
 CLAIMED = ("(You said that something was noted or deleted, but in this answer no tool has done it. If the human asks for it, call remember or forget now. "
            "Otherwise answer again in the same form without claiming it; what already stands in the notes, say that it stands there.)")
@@ -164,12 +168,12 @@ class HarnessSession:
         messages = [{"role": "system", "content": self._system}, *self._talk, question]
         answer, usage, looked, sent_back = "", {}, False, 0
         self._must_look = bool(ABOUT_THE_DECK.search(text) or ABOUT_ITSELF.search(text) or _PLACE.search(text))
-        if STATE.search(text):
-            yield ToolUse("mcp__deck__deck_status")
-            told, _ = await self._use("deck_status", "{}")
+        if first := "game_trouble" if HANGS.search(text) else "deck_status" if STATE.search(text) else "":
+            yield ToolUse(f"mcp__deck__{first}")
+            told, _ = await self._use(first, "{}")
             with suppress(ValueError, AttributeError):          # the games stand in the persona already; a long list would be read anew every time
                 told = json.dumps({name: value for name, value in json.loads(told).items() if name != "installed_games"}, ensure_ascii=False)
-            messages += [{"role": "assistant", "content": None, "tool_calls": [{"id": "look", "type": "function", "function": {"name": "deck_status", "arguments": "{}"}}]},
+            messages += [{"role": "assistant", "content": None, "tool_calls": [{"id": "look", "type": "function", "function": {"name": first, "arguments": "{}"}}]},
                          {"role": "tool", "tool_call_id": "look", "content": told}]
             looked = True
         async with asyncio.timeout(TURN_TIMEOUT_S):
@@ -185,12 +189,12 @@ class HarnessSession:
                     cut = max((m.end() for m in ENOUGH.finditer(held)), default=0)      # a value is judged with its unit, so whole sentences only
                     if cut and not wrong and not on_notes:      # there the whole answer is judged before a word is said
                         piece, held = held[:cut], held[cut:]
-                        wrong = self._fault(piece, notes + text, looked)
+                        wrong = self._fault(piece, notes + text, looked, done)
                         if not wrong:
                             said += piece
                             yield Text(piece)
                 if not wrong and held and not calls:
-                    wrong = CLAIMED if on_notes and claimed(held, done) else self._fault(held, notes + text, looked)
+                    wrong = CLAIMED if on_notes and claimed(held, done) else self._fault(held, notes + text, looked, done)
                     if not wrong:
                         said += held
                         yield Text(held)
@@ -213,6 +217,10 @@ class HarnessSession:
                     sent_back += 1
                     messages.append({"role": "user", "content": wrong})
                     continue
+                if wrong == CLAIMED and said:           # the claim is left out, and the bubble says how it is
+                    rest = ("" if "</say>" in said else "</say>") + ("" if "<show>" in said else f"<show>{self._unchanged}</show><mood>neutral</mood>")
+                    answer += rest
+                    yield Text(rest)
                 if wrong and not said:
                     answer = f"<say></say><show>{self._unchanged if on_notes and wrong in (CLAIMED, AS_TEXT) and not done else self._unknown}</show><mood>doubtful</mood>"
                     yield Text(answer)
@@ -228,12 +236,14 @@ class HarnessSession:
             await tools.wait()
 
     # -- internals --------------------------------------------------------
-    def _fault(self, piece: str, known: str, looked: bool) -> str:
+    def _fault(self, piece: str, known: str, looked: bool, done: set[str]) -> str:
         """What the model has to hear about this piece of its answer, or nothing if it may be said."""
         if _CALL.search(piece):
             return AS_TEXT
         if FOREIGN.search(piece) and not FOREIGN.search(known):
             return AGAIN
+        if not done and not _WAS_IT.search(known) and any(NOTED.search(s) and not _NOT.search(s) for s in re.split(r"[.!?\n]|</?\w+>", piece)):
+            return CLAIMED
         return LOOK if not looked and (self._must_look or guessed(piece, known)) else ""
 
     async def _stream(self, messages: list[dict], last: bool) -> AsyncIterator[dict]:

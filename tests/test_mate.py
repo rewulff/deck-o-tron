@@ -132,13 +132,27 @@ async def test_closing_a_game_needs_a_yes_and_warns_about_unsaved_progress():
 
 async def test_a_game_that_does_not_close_is_not_reported_as_closed(monkeypatch):
     monkeypatch.setattr(m, "STOP_WAIT_S", 1)
-    mate, _, hands = rig(True)
+    mate, user, hands = rig(True, False)
+    told = []
 
     async def stubborn(action, **values):
+        told.append(values.get("force", False))
         return dict(hands.state)
     hands.do = stubborn
     result = await mate.answer({"do": "stop_game"})
-    assert result["done"] is False and "still running" in result["reason"]
+    assert result["done"] is False and "still running" in result["reason"] and not any(told) and len(user.asked) == 2
+
+
+async def test_by_force_only_after_a_second_yes(monkeypatch):
+    monkeypatch.setattr(m, "STOP_WAIT_S", 1)
+    mate, user, hands = rig(True, True)
+    do = hands.do
+
+    async def hanging(action, **values):
+        return dict(hands.state) if action == "stop" and not values.get("force") else await do(action, **values)
+    hands.do = hanging
+    result = await mate.answer({"do": "stop_game"})
+    assert result["done"] is True and "force" in result["now"] and user.asked[0] != user.asked[1]
 
 
 async def test_the_way_is_shown_in_the_users_language_and_opened_only_after_a_yes():
@@ -329,10 +343,10 @@ async def test_away_from_a_deck_there_is_nothing_to_look_at():
     assert "no game" in (await rig(True)[0].answer({"do": "look"}))["reason"]
 
 
-LSFG = "~/lsfg %command%"
+ADDON = "~/addon %command%"
 
 
-def bench(tmp_path, *answers, runs=None, options=LSFG):
+def bench(tmp_path, *answers, runs=None, options=ADDON):
     """A game with an add-on. ``runs``: how long it runs once it is started without."""
     user, hands, ran = User(*answers), m.PretendHands(), []
     hands.options = {1145360: options}
@@ -355,15 +369,15 @@ def bench(tmp_path, *answers, runs=None, options=LSFG):
 async def test_a_try_without_the_addon_says_whether_it_runs_and_puts_it_back(tmp_path, runs, word):
     mate, user, hands, seen = bench(tmp_path, True, runs=runs)
     result = await mate.answer({"do": "launch_options", "name": "Hades", "action": "try_without"})
-    assert word in result["result"] and LSFG in user.asked[0] and "Hades" in user.asked[0]
-    assert seen == [""] and hands.options[1145360] == LSFG and json.loads((tmp_path / "notes.json").read_text()) == {}
+    assert word in result["result"] and ADDON in user.asked[0] and "Hades" in user.asked[0]
+    assert seen == [""] and hands.options[1145360] == ADDON and json.loads((tmp_path / "notes.json").read_text()) == {}
 
 
 async def test_no_means_the_launch_options_are_not_touched(tmp_path):
     mate, user, hands, seen = bench(tmp_path, False, False)
     for action in ("try_without", "remove"):
         assert (await mate.answer({"do": "launch_options", "name": "Hades", "action": action}))["done"] is False
-    assert len(user.asked) == 2 and seen == [] and hands.options[1145360] == LSFG
+    assert len(user.asked) == 2 and seen == [] and hands.options[1145360] == ADDON
 
 
 async def test_they_come_back_even_if_the_start_fails_or_the_program_was_ended(tmp_path):
@@ -373,22 +387,22 @@ async def test_they_come_back_even_if_the_start_fails_or_the_program_was_ended(t
         raise RuntimeError("x")
     mate._watched_start = broken
     assert (await mate.answer({"do": "launch_options", "name": "Hades", "action": "try_without"}))["done"] is False
-    assert hands.options[1145360] == LSFG
-    (tmp_path / "notes.json").write_text(json.dumps({"1145360": {"title": "Hades", "options": LSFG, "why": "try"}}))      # killed in the middle
+    assert hands.options[1145360] == ADDON
+    (tmp_path / "notes.json").write_text(json.dumps({"1145360": {"title": "Hades", "options": ADDON, "why": "try"}}))      # killed in the middle
     hands.options[1145360] = ""
     await mate.give_back()
-    assert hands.options[1145360] == LSFG and json.loads((tmp_path / "notes.json").read_text()) == {}
+    assert hands.options[1145360] == ADDON and json.loads((tmp_path / "notes.json").read_text()) == {}
 
 
 async def test_removed_for_good_can_be_undone_even_after_a_restart(tmp_path):
     mate, _, hands, _ = bench(tmp_path, True)
-    assert (await mate.answer({"do": "launch_options", "name": "Hades", "action": "remove"}))["removed"] == LSFG
+    assert (await mate.answer({"do": "launch_options", "name": "Hades", "action": "remove"}))["removed"] == ADDON
     assert hands.options[1145360] == ""
     await mate.give_back()                                      # that is only for interrupted tries
     assert hands.options[1145360] == ""
     user = User(True)
     again = m.Mate(user.confirm, lambda: UI, hands, lambda: LIBRARY, notes=tmp_path / "notes.json")
-    assert (await again.answer({"do": "undo"}))["done"] and hands.options[1145360] == LSFG and LSFG in user.asked[0]
+    assert (await again.answer({"do": "undo"}))["done"] and hands.options[1145360] == ADDON and ADDON in user.asked[0]
     assert "nothing to undo" in (await again.answer({"do": "undo"}))["reason"]
 
 
@@ -402,7 +416,7 @@ async def test_removed_options_can_be_put_back_by_name_even_after_a_restart_and_
     async def back(name="Hades"):
         return await again.answer({"do": "launch_options", "name": name, "action": "put_back"})
     assert (await back())["done"] is False and hands.options[1145360] == ""       # the user said no
-    assert (await back())["done"] and hands.options[1145360] == LSFG and LSFG in user.asked[-1]
+    assert (await back())["done"] and hands.options[1145360] == ADDON and ADDON in user.asked[-1]
     hands.options[2879840] = ""
     assert "already" in (await back())["reason"] and "nothing to put back" in (await back("Escape Simulator 2"))["reason"] and len(user.asked) == 3
 
@@ -415,7 +429,7 @@ async def test_putting_back_never_replaces_what_the_user_has_set_since(tmp_path)
     assert hands.options[1145360] == "mangohud %command%" and len(user.asked) == 1
 
 
-@pytest.mark.parametrize("name,options", [("Moonlighter", LSFG), ("Hades", ""), ("Nope", LSFG)])
+@pytest.mark.parametrize("name,options", [("Moonlighter", ADDON), ("Hades", ""), ("Nope", ADDON)])
 async def test_nothing_to_leave_out_asks_nothing(tmp_path, name, options):
     mate, user, _, _ = bench(tmp_path, True, options=options)
     assert (await mate.answer({"do": "launch_options", "name": name, "action": "try_without"}))["done"] is False and user.asked == []
@@ -459,3 +473,98 @@ def test_what_it_may_not_change_about_itself(wishes):
 def test_louder_ends_somewhere():
     with pytest.raises(ValueError):
         wished(Choice(volume="200"), {"volume": "louder"})
+
+
+async def test_a_game_that_hangs_before_its_first_picture_can_be_closed():
+    there, told = {2879840: "Escape Simulator 2"}, []
+    user, hands = User(True), m.PretendHands()
+    hands.state["game"] = None          # that is what Steam says then
+    do = hands.do
+
+    async def stop(action, **values):
+        if action == "stop":
+            told.append(values)
+            there.clear()
+        return await do(action, **values)
+    hands.do = stop
+    mate = m.Mate(user.confirm, lambda: UI, hands, lambda: LIBRARY, running=lambda: dict(there))
+    result = await mate.answer({"do": "stop_game"})
+    assert result["done"] and told[0]["game_id"] == "2879840" and "Escape Simulator 2" in user.asked[0]
+    assert "no game is running" in (await mate.answer({"do": "stop_game"}))["reason"]
+
+
+async def test_the_steps_of_a_remedy_are_ours_and_stay_long():
+    user, hands, shown = User(True, False), m.PretendHands(), []
+    mate = m.Mate(user.confirm, lambda: UI, hands, pin=lambda text, stays=0: shown.append((text, stays)))
+    for opened in (True, False):
+        assert (await mate.answer({"do": "decky_plugin", "name": "Decky LSFG-VK", "remedy": "disable_vkbasalt"}))["opened"] is opened
+    assert shown == [(UI["remedy_disable_vkbasalt"], m.STEPS_STAY_S)] * 2
+
+
+@pytest.mark.parametrize("state,word", [("draws pictures", "runs without"), ("does nothing at all", "hangs again"), ("", "runs without"), ("works, but", "not seen")])
+async def test_a_try_that_hangs_is_not_a_success(monkeypatch, state, word):
+    monkeypatch.setattr(m, "TRY_WAIT_S", 1)
+    ran = []
+    hands = m.PretendHands()
+    hands.options[1145360] = "~/.lsfg %command%"
+
+    def sessions(appid):
+        ran.append(1)
+        return [(time.time() - 60, None)] if len(ran) > 1 else []
+    mate = m.Mate(User(True).confirm, lambda: UI, hands, lambda: LIBRARY, sessions=sessions, does=lambda appid: {"state": state})
+    assert word in (await mate.answer({"do": "launch_options", "name": "Hades", "action": "try_without"}))["result"]
+
+
+@pytest.mark.parametrize("before", ["~/.lsfg %command%", ""])
+async def test_the_remedy_sets_its_own_launch_options_and_everything_can_be_put_back(tmp_path, monkeypatch, before):
+    monkeypatch.setattr(m, "TRY_WAIT_S", 1)
+    hands, user, during = m.PretendHands(), User(True, True, True), []
+    hands.options[1145360] = before
+    do = hands.do
+
+    async def watched(action, **values):
+        if action == "start":
+            during.append(hands.options[1145360])
+        return await do(action, **values)
+    hands.do = watched
+    mate = m.Mate(user.confirm, lambda: UI, hands, lambda: LIBRARY, notes=tmp_path / "n.json")
+    call = {"do": "launch_options", "name": "Hades", "remedy": "disable_vkbasalt"}
+    assert (await mate.answer({**call, "action": "try_without"}))["done"]
+    assert during == [m.INSTEAD["disable_vkbasalt"]] and hands.options[1145360] == before
+    assert (await mate.answer({**call, "action": "remove"}))["done"] and hands.options[1145360] == m.INSTEAD["disable_vkbasalt"]
+    assert (await mate.answer({"do": "launch_options", "name": "Hades", "action": "put_back"}))["done"] and hands.options[1145360] == before
+    assert "%command%" not in user.asked[0] and user.asked[0] != user.asked[1]
+
+
+async def test_a_try_of_the_remedy_that_was_cut_off_is_put_right_later(tmp_path):
+    hands = m.PretendHands()
+    hands.options[1145360] = m.INSTEAD["disable_vkbasalt"]
+    (tmp_path / "n.json").write_text(json.dumps({"1145360": {"title": "Hades", "options": "~/.lsfg %command%", "why": "try", "instead": m.INSTEAD["disable_vkbasalt"]}}))
+    await m.Mate(User().confirm, lambda: UI, hands, lambda: LIBRARY, notes=tmp_path / "n.json").give_back()
+    assert hands.options[1145360] == "~/.lsfg %command%"
+
+
+@pytest.mark.parametrize("call", [{"do": "decky_plugin", "remedy": "disable_vkbasalt"}, {"do": "launch_options", "name": "Hades", "action": "try_without", "remedy": "disable_vkbasalt"}])
+async def test_a_hanging_game_is_closed_before_anything_is_repaired(call):
+    user, hands = User(), m.PretendHands()
+    result = await m.Mate(user.confirm, lambda: UI, hands, lambda: LIBRARY, running=lambda: {1145360: "Hades"}).answer(call)
+    assert result["done"] is False and "stop_game" in result["reason"] and not user.asked and hands.opened is None
+
+
+async def test_frame_generation_is_really_switched_off(tmp_path, monkeypatch):
+    """It is loaded without its launch options as well."""
+    monkeypatch.setattr(m, "TRY_WAIT_S", 1)
+    hands, user, during = m.PretendHands(), User(True, True), []
+    hands.options[1145360] = "~/.lsfg %command%"
+    do = hands.do
+
+    async def watched(action, **values):
+        if action == "start":
+            during.append(hands.options[1145360])
+        return await do(action, **values)
+    hands.do = watched
+    mate = m.Mate(user.confirm, lambda: UI, hands, lambda: LIBRARY, notes=tmp_path / "n.json")
+    await mate.answer({"do": "launch_options", "name": "Hades", "action": "try_without"})
+    assert during == ["DISABLE_LSFGVK=1 %command%"] and hands.options[1145360] == "~/.lsfg %command%"
+    result = await mate.answer({"do": "launch_options", "name": "Hades", "action": "remove"})
+    assert hands.options[1145360] == "DISABLE_LSFGVK=1 %command%" and "lsfg" in result["now"] and all("LSFG-VK" in asked for asked in user.asked)

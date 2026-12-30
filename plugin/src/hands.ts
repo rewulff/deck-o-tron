@@ -101,11 +101,16 @@ export async function start(id: string): Promise<{ started: string }> {
   return { started: id };
 }
 
-/** Close the running game like "Exit game" in Steam's menu, without force, and only if it is still the one the user was asked about. */
-export async function stop(game: string): Promise<{ stopped: string }> {
+/** Close the running game like "Exit game" in Steam's menu, by force only if the user has said Yes to that, too, and only if it is still the one the user was asked about. */
+export async function stop(game: string, force = false, hanging?: string): Promise<{ stopped: string }> {
+  if (hanging) {          // it has never shown a picture, so Steam does not call it the running one; our program has found its process
+    if (!/^\d+$/.test(hanging)) throw new Error("not a game id");
+    steam.SteamClient.Apps.TerminateApp(hanging, force);
+    return { stopped: game };
+  }
   const id = String(store().nCurrentGameID ?? STEAM_UI);
   if (id === STEAM_UI || (await read()).game !== game) throw new Error(`${game} is not the running game`);
-  steam.SteamClient.Apps.TerminateApp(id, false);
+  steam.SteamClient.Apps.TerminateApp(id, force);
   return { stopped: game };
 }
 

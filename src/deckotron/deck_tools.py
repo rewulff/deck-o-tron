@@ -65,7 +65,8 @@ TOOLS = [{
                    "Call it when a setting is asked for that show_place does not know, or a plugin or Decky is mentioned. With the name from the "
                    "list: opens the page of that plugin; the user confirms it with a button, so do not ask yourself. 'Deck-o-Tron' is your own menu. Speech recognition garbles names: go by "
                    "what is meant ('CPU course' is about CPU cores), and if one plugin fits, open it instead of asking.",
-    "inputSchema": {"type": "object", "additionalProperties": False, "properties": {"name": {"type": "string"}}},
+    "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+        "name": {"type": "string"}, "remedy": {"type": "string", "enum": ["disable_vkbasalt"], "description": "only if try_next of game_trouble names it: then the bubble shows the steps"}}},
     "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
 }, {
     "name": "change_yourself",
@@ -84,7 +85,7 @@ TOOLS = [{
     "annotations": {"readOnlyHint": True, "openWorldHint": False},
 }, {
     "name": "game_trouble",
-    "description": "Why an installed game may not start, crashes or runs badly: what Steam's log said when it ended, a cause if one was found "
+    "description": "Why an installed game may not start, hangs, shows only black, crashes or runs badly: for a game that runs now, whether it still does anything (watched for some seconds); what Steam's log said when it ended, a cause if one was found "
                    "there, its launch options, what was updated since it last ran, the state of its files, its last starts, the Proton version, "
                    "what players report on ProtonDB and what Valve's Deck test says, and what to try first. Leave the name out for the game "
                    "that was started last. A start that ended within a minute may be a crash, or the user closed it. Only reads; it asks ProtonDB and Valve with the number of the game, so use it only for questions "
@@ -97,7 +98,8 @@ TOOLS = [{
                    "starts it once without them, watches for up to a minute whether it runs, and sets them again as before: the quickest proof. "
                    "'remove' takes them away for good; 'put_back' sets removed ones again, also days later. The user confirms with a button, so do not ask yourself.",
     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["name", "action"], "properties": {
-        "name": {"type": "string"}, "action": {"type": "string", "enum": ["try_without", "remove", "put_back"]}}},
+        "name": {"type": "string"}, "action": {"type": "string", "enum": ["try_without", "remove", "put_back"]},
+        "remedy": {"type": "string", "enum": ["disable_vkbasalt"], "description": "only if try_next of game_trouble names it; the same for try_without and remove"}}},
     "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
 }, {
     "name": "look_at_screen",
@@ -161,11 +163,11 @@ def call(name: str, arguments: dict) -> dict:
     if name == "start_game":
         return ask_hub({"do": "start_game", "name": arguments.get("name", "")})
     if name == "stop_game":
-        return ask_hub({"do": "stop_game"})
+        return ask_hub({"do": "stop_game"}, timeout=100)          # there may be a second question
     if name == "show_place":
         return ask_hub({"do": "show_place", "topic": arguments.get("topic", ""), "game": arguments.get("game")})
     if name == "decky_plugin":
-        return ask_hub({"do": "decky_plugin", "name": arguments.get("name")})
+        return ask_hub({"do": "decky_plugin", "name": arguments.get("name"), "remedy": arguments.get("remedy")})
     if name == "change_yourself":
         return ask_hub({"do": "adjust", **{key: value for key, value in arguments.items() if key in BY_VOICE}})
     if name == "storage_report":
@@ -175,7 +177,7 @@ def call(name: str, arguments: dict) -> dict:
             return game_trouble(str(arguments.get("name") or ""))
         return json.loads(FIXTURE.with_name("trouble_fixture.json").read_text(encoding="utf-8"))
     if name == "launch_options":
-        return ask_hub({"do": "launch_options", "name": arguments.get("name", ""), "action": arguments.get("action", "")}, timeout=100)
+        return ask_hub({"do": "launch_options", "name": arguments.get("name", ""), "action": arguments.get("action", ""), "remedy": arguments.get("remedy")}, timeout=100)
     if name == "look_at_screen":
         return ask_hub({"do": "look"})
     if name == "start_tour":

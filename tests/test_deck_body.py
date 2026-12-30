@@ -332,6 +332,12 @@ async def played(monkeypatch, talk, presses, expected):
         async def decide(self, name):
             seen.append(name)
 
+        def touch(self):
+            pass
+
+        async def untouch(self):
+            pass
+
     async def events():
         for name, down, pause in presses:
             yield name, down
@@ -377,3 +383,45 @@ async def test_it_comes_back_after_the_brain_was_gone(rig):
     await body.button(False)
     await body.button(True)
     await next_of(protocol.Press)
+
+
+async def test_the_first_sound_is_not_lost_and_nothing_leaves_before_the_button_was_held(rig):
+    body, sockets, next_of = rig
+    body.touch()
+    await settle(lambda: body.mic.open)
+    await asyncio.sleep(0.05)
+    await body.button(True)
+    turn = (await next_of(protocol.Press)).turn         # the first message of all
+    first = await next_of(protocol.Audio)
+    assert first.turn == turn and len(first.pcm) > 640 * 3
+    await body.button(False)
+    await settle(lambda: not body.mic.open)
+
+
+async def test_after_a_tap_the_microphone_is_off_and_nothing_was_sent(rig):
+    body, sockets, next_of = rig
+    body.touch()
+    await settle(lambda: body.mic.open)
+    await body.untouch()
+    assert not body.mic.open
+    await body.button(True)
+    assert isinstance(await next_of((protocol.Press, protocol.Audio)), protocol.Press)
+    await body.button(False)
+
+
+async def test_it_does_not_listen_to_its_own_voice(rig):
+    body, *_ = rig
+    body.face.state("speaking", 0)
+    body.touch()
+    await asyncio.sleep(0.02)
+    assert not body.mic.open
+
+
+def test_steps_to_follow_stay_longer_than_an_answer():
+    face = Face()
+    face.settings({"bubble": "10"})
+    face.bubble("", "Schritte", 120)
+    face.state("idle", 0)
+    assert face.readable(100) and not face.readable(130)
+    face.bubble("", "Antwort")
+    assert not face.readable(100)

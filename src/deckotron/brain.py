@@ -55,7 +55,7 @@ class Brain:
         self._body: ServerConnection | None = None
         self._waiting_tour: asyncio.Task | None = None
         self.first_time = False              # then the tour begins by itself, once
-        self._pinned = ""
+        self._pinned, self._pinned_stays = "", 0
         self.question = ""                   # what the user has said last: only that may change the notes
         self._used: list[str] = []           # tools of the current answer
         self._questions = 0                  # counts every question, so that a Yes belongs to exactly one
@@ -257,9 +257,9 @@ class Brain:
             voice.cancel()
             await self._handle(d.Answered(turn))
 
-    def pin(self, text: str) -> None:
-        """For the rest of this answer the bubble shows this, whatever the model writes: a checked way must not be reworded."""
-        self._pinned = text
+    def pin(self, text: str, stays: int = 0) -> None:
+        """For the rest of this answer the bubble shows this, whatever the model writes: a checked way must not be reworded. ``stays``: seconds, for steps to follow."""
+        self._pinned, self._pinned_stays = text, stays
 
     async def offer(self, text: str, label: str, take_back: Callable[[], str]) -> None:
         """Something was done that needs no question: show it, with one button that takes it back. ``take_back`` returns what to show then."""
@@ -360,7 +360,7 @@ class Brain:
     async def _answer(self, turn: int, question: str) -> None:
         parser, sentences = AnswerParser(), asyncio.Queue()
         self._used = tools = []
-        self._pinned, self._offer, self.question = "", None, question
+        self._pinned, self._pinned_stays, self._offer, self.question = "", 0, None, question
         speaker = asyncio.create_task(self._speak(turn, sentences))
         try:
             async with aclosing(self._companion.session.ask(question)) as stream:
@@ -393,7 +393,7 @@ class Brain:
                     self._mark("first_sentence")
                     sentences.put_nowait(text)
                 case Show(text):
-                    await self._send("show", turn=turn, text=self._pinned or text)
+                    await self._send("show", turn=turn, text=self._pinned or text, **({"stays": self._pinned_stays} if self._pinned and self._pinned_stays else {}))
                 case Mood(mood):
                     await self._send("mood", turn=turn, mood=mood)
 

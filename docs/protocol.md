@@ -29,7 +29,7 @@ Text frames are JSON objects with a `type`. Unknown fields are ignored. **Turns:
 | `heard` | `turn`, `text` | what recognition understood |
 | `tool` | `turn`, `name` | the model is using a tool |
 | `look` | `turn` | a picture of the game is taken now: show it. The sign stays until the next `state` |
-| `show` | `turn`, `text` | the whole bubble text so far, replaces the previous one |
+| `show` | `turn`, `text`, `stays` | the whole bubble text so far, replaces the previous one. `stays`, if there: seconds it has to stay readable at least, for steps to follow |
 | `ask` | `turn`, `id`, `text`, `yes`, `no`, `seconds` | something would be changed: show the question with both answers. No answer in time, a new press or a lost connection mean No |
 | `offer` | `turn`, `id`, `label` | something was done that the bubble shows: the No button takes it back while the bubble stands. Answered with `confirm`, `yes` false; without an answer it stays done |
 | `mood` | `turn`, `mood` | `neutral`, `amused`, `doubtful`, `alarmed`, `smug`, `annoyed`, `kind`, `delighted`, `crying`; unknown ones look neutral |

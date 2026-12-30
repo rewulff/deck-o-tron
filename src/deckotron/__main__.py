@@ -24,7 +24,7 @@ async def run(args) -> None:
     from .claude_session import BrainError, ClaudeSession
     from .companion import Companion, system_prompt
     from .deck_tools import deck_status
-    from .deck import status
+    from .deck import hang, status
     from .deck.look import Screen
     from .deck.trouble import sessions
     from .ears import Ears
@@ -55,7 +55,7 @@ async def run(args) -> None:
         mate = Mate(brain.confirm, lambda: companion.locale["ui"],
                     language=lambda: companion.choice.language, pin=brain.pin, tour=brain.start_tour,
                     screen=screen, memory=memory, heard=lambda: brain.question, has_read=brain.has_read, offer=brain.offer, adjust=brain.adjust, may_look=lambda: companion.choice.look, looking=brain.looking,
-                    sessions=partial(sessions, Path.home()), notes=args.runtime / "launch_options.json",
+                    sessions=partial(sessions, Path.home()), running=lambda: hang.running(status.library(Path.home())), does=hang.watch, notes=args.runtime / "launch_options.json",
                     library=lambda: status.library(Path.home()) if status.is_deck() else dict(enumerate(games, 10)))
         async with Hub(hub, mate, None if status.is_deck() else PretendHands()), listen(brain, args.port):
             welcomed = args.runtime / "welcomed"

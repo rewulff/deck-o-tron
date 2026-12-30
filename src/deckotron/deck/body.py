@@ -39,6 +39,7 @@ class Face:
         self._since = 0.0                                   # when the state changed last
         self._rest = float("-inf")                          # since when nothing happens
         self._glances = Glances()
+        self._longer = 0.0                                  # for steps that the user follows while the bubble shows them
 
     def settings(self, settings: dict) -> None:
         self.position = settings.get("position", self.position)
@@ -52,13 +53,14 @@ class Face:
             self._rest = now
         self.name, self.speaking, self._since = name, name == "speaking", now
 
-    def bubble(self, heard: str | None, text: str | None) -> None:
+    def bubble(self, heard: str | None, text: str | None, stays: float = 0) -> None:
+        self._longer = stays
         self.heard = self.heard if heard is None else heard
         self.text = self.text if text is None else text
 
     def readable(self, now: float) -> bool:
         """Whether the bubble is shown."""
-        return bool(self.heard or self.text) and (self.name != "idle" or now < self._rest + self.bubble_stays)
+        return bool(self.heard or self.text) and (self.name != "idle" or now < self._rest + max(self.bubble_stays, self._longer))
 
     def offered(self, now: float) -> bool:
         return bool(self.offer) and self.readable(now) and (self.name != "idle" or now < self._rest + OFFER_S)
@@ -83,6 +85,7 @@ class Body:
         self._url, self.mic, self.speaker, self.face = url, mic, speaker, face
         self._ws, self._ui, self._turn, self._recording, self._ending = None, {}, 0, None, None
         self._settings, self.talk_button = None, "L5"
+        self._meant: asyncio.Future | None = None       # becomes the number of the turn once the button was held long enough
         self._question: int | None = None       # the one that waits for Yes or No
         self._offer: int | None = None          # what the No button takes back while the bubble shows it
 
@@ -108,11 +111,27 @@ class Body:
             await asyncio.sleep(wait)
             wait = min(wait * 2, 8)
 
+    def touch(self) -> None:
+        """The button is down, but it may only be a tap. The microphone needs up to 0.4 s to start, and the first sound was lost ("Starte" became
+        "Karte"), so it starts now; what it hears is thrown away if it was a tap. Not while the voice is on: it would hear itself."""
+        if self._ws and not self._recording and not self.face.speaking:
+            self._meant = asyncio.get_running_loop().create_future()
+            self._recording = asyncio.create_task(self._record(self._meant))
+
+    async def untouch(self) -> None:
+        """It was a tap."""
+        await self._stop_recording()
+
     async def button(self, down: bool) -> None:
         now = time.monotonic()
         if down:
+            early, meant = (self._recording, self._meant) if self._meant and not self._meant.done() else (None, None)
+            if early:
+                self._recording = None          # it goes on; only the voice is stopped
             await self._quiet()
+            self._recording, self._meant = early, meant
             if not self._ws:
+                await self._stop_recording()
                 self.face.bubble("", self._ui.get("offline", ""))
                 self.face.state("offline", now)
                 return
@@ -121,7 +140,12 @@ class Body:
             self.face.offer = ()
             self.face.state("listening", now)
             await self._send("press", turn=self._turn)
-            self._recording = asyncio.create_task(self._record(self._turn))
+            if early:
+                self._meant.set_result(self._turn)
+            else:
+                self._meant = asyncio.get_running_loop().create_future()
+                self._meant.set_result(self._turn)
+                self._recording = asyncio.create_task(self._record(self._meant))
         elif self._recording:
             await self._stop_recording()
             await self._send("release", turn=self._turn)
@@ -139,13 +163,18 @@ class Body:
             await self._send("confirm", turn=self._turn, id=self._offer, yes=False)
 
     # -- internals --------------------------------------------------------
-    async def _record(self, turn: int) -> None:
+    async def _record(self, meant: asyncio.Future) -> None:
+        """Nothing leaves this program before ``meant`` has the number of the turn."""
+        early = b""
         async with aclosing(self.mic.record()) as blocks:
             async for pcm in blocks:
-                await self._send_raw(protocol.audio_frame(turn, pcm))
+                early += pcm
+                if meant.done():
+                    await self._send_raw(protocol.audio_frame(meant.result(), early))
+                    early = b""
 
     async def _stop_recording(self) -> None:
-        task, self._recording = self._recording, None
+        task, self._recording, self._meant = self._recording, None, None
         if task:
             task.cancel()
             await asyncio.wait([task])
@@ -201,7 +230,7 @@ class Body:
                 self.face.bubble(None, self._ui.get("looking", ""))
                 self.face.state("looking", now)
             case "show":
-                self.face.bubble(None, m["text"])
+                self.face.bubble(None, m["text"], m.get("stays", 0))
             case "hint":                            # stands alone, not under an older question
                 self.face.bubble("", m["text"])
             case "offer":
@@ -273,6 +302,7 @@ async def listen(body: Body, changes=buttons.changes) -> None:
                     elif name == talk and not down:         # letting go always counts, whatever else is held
                         if holding and not holding.done():
                             holding.cancel()
+                            await body.untouch()
                         elif holding:
                             await body.button(False)
                         holding = None
@@ -282,6 +312,7 @@ async def listen(body: Body, changes=buttons.changes) -> None:
                         async def press():
                             await asyncio.sleep(HOLD_S)
                             await body.button(True)
+                        body.touch()
                         holding = asyncio.create_task(press())
                     else:
                         await body.decide(name)

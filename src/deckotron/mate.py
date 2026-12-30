@@ -26,8 +26,13 @@ HANDS_TIMEOUT_S = 10
 START_WAIT_S = 8
 EYES_WAIT_S = 10       # right after waking up the eyes need some seconds to connect
 STOP_WAIT_S = 10
+REMEDIES = {"disable_vkbasalt": "Decky LSFG-VK"}           # in which plugin the steps are
+STEPS_STAY_S = 120       # a bubble with steps to follow in a menu
 TRY_WAIT_S, TRY_GOOD_S = 40, 15        # for a try without add-ons: until it starts and ends, and how long it has to run to count
 GUIDE = json.loads(Path(__file__).with_name("guide.json").read_text(encoding="utf-8"))      # made and checked by scripts/guide.py
+# Launch options of our own. Both add-ons are loaded for every game of the Deck, whatever it is started with, unless this is set (their layer files, 2026-12-30):
+# leaving out "~/.lsfg" only leaves out the settings, LSFG-VK stays.
+INSTEAD = {"disable_vkbasalt": "DISABLE_VKBASALT=1 %command%", "disable_lsfg": "DISABLE_LSFGVK=1 %command%"}
 KEPT = ("frame_rate", "unlimited", "tdp_on", "tdp")
 
 
@@ -145,17 +150,19 @@ class Mate:
 
     def __init__(self, confirm: Callable[[str], Awaitable[bool]], ui: Callable[[], dict], hands=None,
                  library: Callable[[], dict[int, str]] = dict, language: Callable[[], str] = lambda: "en-US",
-                 pin: Callable[[str], None] = lambda text: None, tour: Callable[[], bool] = lambda: False,
+                 pin: Callable[..., None] = lambda text, stays=0: None, tour: Callable[[], bool] = lambda: False,
                  screen=None, may_look: Callable[[], str] = lambda: "ask", looking: Callable[[], Awaitable[None]] | None = None,
                  sessions: Callable[[int], list] = lambda appid: [], notes: Path | None = None,
                  memory: Memory | None = None, heard: Callable[[], str] = lambda: "", has_read: Callable[[], bool] = lambda: False,
                  offer: Callable[[str, str, Callable[[], str]], Awaitable[None]] | None = None,
-                 adjust: Callable[[dict], Awaitable[dict]] | None = None) -> None:
+                 adjust: Callable[[dict], Awaitable[dict]] | None = None, running: Callable[[], dict[int, str]] = dict,
+                 does: Callable[[int], dict] = lambda appid: {}) -> None:
         """``pin(text)`` puts a checked text into the bubble in place of the model's. ``looking()`` shows the user that a picture is taken.
         ``heard()`` is what the user has just said; ``has_read()`` tells whether a foreign text came in since then; ``offer(text, label, take_back)`` shows what was done, with a button that takes it back.
-        ``adjust(wishes)`` changes the companion's own settings."""
+        ``adjust(wishes)`` changes the companion's own settings. ``running()`` are the games
+        Steam has started, also one without a picture; ``does(appid)`` watches one for some seconds."""
         self._memory, self._heard, self._offer, self._has_read = memory, heard, offer, has_read
-        self._adjust = adjust
+        self._adjust, self._running, self._does = adjust, running, does
         self._sessions, self._notes = sessions, notes       # when a game ran; a file for launch options that are taken away
         self._screen, self._may_look, self._looking = screen or NoScreen(), may_look, looking
         self._confirm, self._ui, self.hands, self._library = confirm, ui, hands or NoHands(), library
@@ -288,11 +295,11 @@ class Mate:
             return json.loads(self._notes.read_text(encoding="utf-8"))
         return {}
 
-    def _note(self, appid: int, title: str = "", options: str = "", why: str = "") -> None:
+    def _note(self, appid: int, title: str = "", options: str = "", why: str = "", instead: str = "") -> None:
         """On disk before anything is taken away, so that a crash or a restart cannot lose what the user had set up."""
         noted = {key: value for key, value in self._noted().items() if key != str(appid)}
         if options:
-            noted[str(appid)] = {"title": title, "options": options, "why": why}
+            noted[str(appid)] = {"title": title, "options": options, "why": why, "instead": instead}
         if self._notes:
             part = self._notes.with_suffix(".part")
             part.write_text(json.dumps(noted, ensure_ascii=False), encoding="utf-8")
@@ -304,51 +311,63 @@ class Mate:
             for appid, note in self._noted().items():
                 if note["why"] == "try":
                     try:
-                        await self._put_back(int(appid), note["options"])
+                        await self._put_back(int(appid), note["options"], note.get("instead", ""))
                         log.info("launch options of %s are back after an interrupted try", note["title"])
                     except Refused as no:
                         log.warning("launch options of %s are not back yet: %s", note["title"], no)
 
-    async def launch_options(self, name: str, action: str) -> dict:
-        """Start a game once without its launch options and see whether it runs, remove them for good, or put removed ones back."""
+    async def launch_options(self, name: str, action: str, remedy: str | None = None) -> dict:
+        """Start a game once without its launch options and see whether it runs, remove them for good, or put removed ones back.
+        With a remedy they are replaced by launch options of ours instead of removed."""
+        instead = INSTEAD.get(remedy or "", "")
         if action not in ("try_without", "remove", "put_back"):
             raise Refused("unknown action")
         async with self._one:
             appid, title = find_game(str(name), await asyncio.to_thread(self._library))
             if appid >= 1 << 31:
                 raise Refused(f"{title} was added to Steam by the user; its launch options belong to the program itself and are not touched")
+            if action == "try_without" and appid in await asyncio.to_thread(self._running):
+                raise Refused(f"first close {title}, which still runs: call stop_game now, then this again")
             options = (await self.hands.do("launch_options", appid=appid))["options"]
+            if not instead and "lsfg" in options.lower() and action != "put_back":
+                remedy, instead = "disable_lsfg", INSTEAD["disable_lsfg"]
             if action == "put_back":
-                if options.strip():
+                if options.strip() and options != self._noted().get(str(appid), {}).get("instead"):
                     raise Refused(f"{title} has launch options already: {harmless(options)}")
                 if done := await self._undo_options(appid):
                     return done
                 raise Refused(f"no launch options of {title} were removed with this program, so there is nothing to put back")
-            if not options.strip():
+            if not options.strip() and not instead:
                 raise Refused(f"{title} has no launch options, so there is nothing to leave out")
-            asked = self._ui()["ask_try_without" if action == "try_without" else "ask_remove_options"].format(game=title, options=options[:60])
+            if options == instead:
+                raise Refused(f"{title} is started like that already")
+            asked = self._ui()[("ask_try" if action == "try_without" else "ask_keep") + f"_{remedy}" if instead else "ask_try_without" if action == "try_without" else "ask_remove_options"].format(
+                game=title, options=options[:60])
             if not await self._confirm(asked):
                 raise Refused("the user did not confirm it, nothing was changed")
-            self._note(appid, title, options, action if action == "remove" else "try")
-            await self.hands.do("launch_options", appid=appid, wanted="", expected=options)
+            self._note(appid, title, options or " ", action if action == "remove" else "try", instead)
+            await self.hands.do("launch_options", appid=appid, wanted=instead, expected=options)
             if action == "remove":
                 self._undo.append((title, {"appid": appid, "options": options}))
+                if instead:
+                    return {"done": True, "now": f"{title} is started with {remedy.partition('_')[2]} switched off from now on. Its old launch options are kept and can be put back"}
                 return {"done": True, "now": f"{title} has no launch options any more", "removed": harmless(options), "note": "the user can have it undone"}
             try:
                 ran = await self._watched_start(appid)
             finally:
-                await asyncio.shield(self._put_back(appid, options))
-            outcome = {"runs": f"{title} runs without the add-on, so the add-on was the reason. They can have it removed for good, or repair the add-on",
+                await asyncio.shield(self._put_back(appid, options, instead))
+            outcome = {"runs": f"{title} runs without the add-on, so the add-on was the reason. They can have it left out for good (the same call with remove), or repair the add-on",
                        "ended": f"{title} ended at once without the add-on as well, so the add-on is not the only reason",
+                       "hangs": f"{title} started without the add-on, but hangs again, so the add-on is not the only reason. Offer to close it (stop_game)",
                        "unknown": f"it was not seen whether {title} runs"}[ran]
             return {"done": True, "result": outcome, "note": "the launch options are set again as before"}
 
-    async def _put_back(self, appid: int, options: str) -> None:
-        await self.hands.do("launch_options", appid=appid, wanted=options, expected="")
+    async def _put_back(self, appid: int, options: str, instead: str = "") -> None:
+        await self.hands.do("launch_options", appid=appid, wanted=options.strip() and options, expected=instead)
         self._note(appid)
 
     async def _watched_start(self, appid: int) -> str:
-        before = len(await asyncio.to_thread(self._sessions, appid))
+        before, ran = len(await asyncio.to_thread(self._sessions, appid)), "unknown"
         await self.hands.do("start", game_id=game_id(appid))
         for _ in range(TRY_WAIT_S):
             await asyncio.sleep(1)
@@ -356,8 +375,13 @@ class Mate:
             if started and started[-1][1] is not None:
                 return "ended" if started[-1][1] - started[-1][0] < TRY_GOOD_S else "runs"
             if started and time.time() - started[-1][0] >= TRY_GOOD_S:
-                return "runs"
-        return "unknown"
+                does = (await asyncio.to_thread(self._does, appid)).get("state", "")
+                if not does.startswith(("does nothing", "works", "cannot")):
+                    return "runs"
+                if does.startswith("does nothing") and ran == "hangs":          # twice: it does not come back
+                    return ran
+                ran = "hangs" if does.startswith("does nothing") else "unknown"          # it may still be loading, so look again until the time is up
+        return ran
 
     async def _undo_options(self, only: int | None = None) -> dict | None:
         """The last removed launch options, or those of one game, also after a restart of the brain."""
@@ -365,7 +389,7 @@ class Mate:
             if note["why"] == "remove" and only in (None, int(appid)):
                 if not await self._confirm(self._ui()["ask_options_back"].format(game=note["title"], options=note["options"][:60])):
                     raise Refused("the user did not confirm it, nothing was changed")
-                await self._put_back(int(appid), note["options"])
+                await self._put_back(int(appid), note["options"], note.get("instead", ""))
                 self._undo = [entry for entry in self._undo if entry[1].get("appid") != int(appid)]
                 return {"done": True, "now": f"{note['title']} has its launch options again: {harmless(note['options'])}"}
         return None
@@ -403,18 +427,28 @@ class Mate:
             return {"done": True, "now": f"Steam was told to start {title}; it is not visible yet, which can take a while"}
 
     async def stop(self) -> dict:
-        """Close the running game the way Steam's own menu does. What was not saved is lost, so the question says that."""
+        """Close the running game the way Steam's own menu does. What was not saved is lost, so the question says that. By force only if that did not help, after a second Yes."""
         async with self._one:
-            game = (await self.hands.do("read"))["game"]
+            game, which = (await self.hands.do("read"))["game"], {}
+            if not game and (there := await asyncio.to_thread(self._running)):          # one that hangs before its first picture
+                appid, game = next(reversed(there.items()))
+                which = {"game_id": game_id(appid)}
+
+            async def still() -> bool:
+                return appid in await asyncio.to_thread(self._running) if which else (await self.hands.do("read"))["game"] == game
             if not game:
                 raise Refused("no game is running")
             if not await self._confirm(self._ui()["ask_stop"].format(game=game)):
                 raise Refused("the user did not confirm it, the game keeps running")
-            await self.hands.do("stop", game=game)          # only this one, even if another has come to the front meanwhile
-            for _ in range(STOP_WAIT_S):
-                if (await self.hands.do("read"))["game"] != game:
-                    return {"done": True, "now": f"{game} was closed"}
-                await asyncio.sleep(1)
+            for force in (False, True):
+                if force and not await self._confirm(self._ui()["ask_stop_hard"].format(game=game)):
+                    break
+                log.info("closing the game%s", " by force" if force else "")
+                await self.hands.do("stop", game=game, **which, **({"force": True} if force else {}))          # only this one, even if another has come to the front meanwhile
+                for _ in range(STOP_WAIT_S):
+                    if not await still():
+                        return {"done": True, "now": f"{game} was closed" + (" by force" if force else "")}
+                    await asyncio.sleep(1)
             return {"done": False, "reason": f"Steam was told to close {game}, but it is still running. It may need a moment or ask something itself"}
 
     async def show(self, topic: str, game: str | None = None) -> dict:
@@ -440,20 +474,26 @@ class Mate:
             await self.hands.do("open", page=page)
             return {"done": True, "where": where, "opened": True}
 
-    async def decky_plugin(self, name: str | None = None) -> dict:
+    async def decky_plugin(self, name: str | None = None, remedy: str | None = None) -> dict:
         """The installed Decky plugins by name, or the page of one of them. They are only opened, never operated."""
         names = (await self.hands.do("plugins"))["names"]
+        name = name or (REMEDIES.get(remedy) if remedy else None)
         if not name:
             return {"done": True, "installed": names, "note": "if one of them fits, call this again with its name to open it. You cannot see or change what is in it"}
         found = {plain(n): n for n in names}
         if not (title := found.get(plain(str(name)))):
             raise Refused(f"no Decky plugin is called {name!r}; installed: {', '.join(names)}")
-        where = f"Decky > {title}"
+        if remedy and (there := await asyncio.to_thread(self._running)):          # it takes effect at the next start, and the menu lies over a black picture
+            raise Refused(f"first close {next(reversed(there.values()))}, which still runs: call stop_game now, then this again")
+        where, steps = f"Decky > {title}", self._ui().get(f"remedy_{remedy}", "") if remedy else ""
         async with self._one:
             if not await self._confirm(self._ui()["ask_open"].format(where=where)):
-                self._pin(where)
+                self._pin(*(steps, STEPS_STAY_S) if steps else (where,))
                 return {"done": True, "where": where, "opened": False, "note": "the user has read where it is and did not want it opened"}
             await self.hands.do("open_plugin", name=title)
+            if steps:
+                self._pin(steps, STEPS_STAY_S)
+                return {"done": True, "where": where, "opened": True, "note": "the page is open and the bubble shows every step. Say in one sentence what to switch on: Disable vkBasalt, in the plugin LSFG-VK"}
             return {"done": True, "where": where, "opened": True, "note": "the page is open; the user has to do the rest there"}
 
     async def adjust(self, **wishes) -> dict:
