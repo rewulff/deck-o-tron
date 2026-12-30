@@ -1,5 +1,5 @@
 #!/bin/sh
-# deck-o-tron start | stop | status | state | log | setup | run | describe | account | login | logout | install-claude | tour | notes | forget | set [position=top-left] [voice=big] …
+# deck-o-tron start | stop | status | state | log | setup | run | describe | account | login | logout | install-claude | tour | notes | forget | brain | set [position=top-left] [color=blue] …
 # Runs brain and body as transient services of the logged-in user: nothing is installed, a restart of the Deck ends them.
 # "state" prints one word: incomplete (setup is needed, also after SteamOS brought a new Python), off, waking, awake or failed.
 app=$(cd "$(dirname "$0")" && pwd)
@@ -23,6 +23,6 @@ case "$1" in
     elif systemctl --user list-units --all --no-legend 'deck-o-tron-*' | grep -q .; then echo failed
     else echo off; fi ;;
   log) journalctl --user --no-pager -n 40 -u deck-o-tron-brain -u deck-o-tron-body ;;
-  set|setup|run|describe|account|login|logout|install-claude|tour|notes|forget) python "$@" ;;
+  set|setup|run|describe|account|login|logout|install-claude|tour|notes|forget|brain) python "$@" ;;
   *) sed -n 2,4p "$0"; exit 2 ;;
 esac

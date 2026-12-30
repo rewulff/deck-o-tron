@@ -5,14 +5,15 @@ import os
 import re
 import tempfile
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
 
 from deckotron import mate as m
-from deckotron.companion import LOCALES
+from deckotron.companion import LOCALES, Choice, placed, wished
 
-UI = LOCALES["de-DE"]["ui"]
+UI = placed(LOCALES["de-DE"], "Anthropic")["ui"]
 
 
 class User:
@@ -26,7 +27,7 @@ class User:
         return self.answers.pop(0)
 
 
-LIBRARY = {1435790: "Escape Simulator", 2879840: "Escape Simulator 2", 2679168736: "Moonlighter", 1462040: "FINAL FANTASY VII REMAKE INTERGRADE",
+LIBRARY = {1435790: "Escape Simulator", 2879840: "Escape Simulator 2", 2345678912: "Moonlighter", 1462040: "FINAL FANTASY VII REMAKE INTERGRADE",
            7: "Gauntlet™ ", 1145360: "Hades"}
 
 
@@ -95,7 +96,7 @@ async def test_what_steam_did_not_accept_is_not_reported_as_done():
 
 
 @pytest.mark.parametrize("said,expected", [("Escape Simulator 2", "2879840"), ("escape simulator", "1435790"), ("Gauntlet", "7"),
-                                           ("Final Fantasy VII Remake Intergrade", "1462040"), ("Moonlighter", "11506942101619212288")])
+                                           ("Final Fantasy VII Remake Intergrade", "1462040"), ("Moonlighter", "10074614213990416384")])
 async def test_exactly_the_named_game_starts(said, expected, monkeypatch):
     monkeypatch.setattr(m, "START_WAIT_S", 0)
     mate, user, hands = rig(True, game=None)
@@ -428,3 +429,33 @@ async def test_the_tour_waits_for_eyes_that_are_still_waking_up():
         return len(asked) > 2
     mate = m.Mate(User().confirm, lambda: UI, m.PretendHands(), lambda: LIBRARY, tour=eyes)
     assert (await mate.answer({"do": "start_tour"}))["done"] is True and len(asked) == 3
+
+
+async def test_a_decky_plugin_is_found_by_name_and_opened_only_after_a_yes():
+    mate, user, hands = rig(False, True)
+    assert "PowerTools" in (await mate.answer({"do": "decky_plugin"}))["installed"] and not user.asked
+    assert (await mate.answer({"do": "decky_plugin", "name": "powertools"}))["opened"] is False and hands.opened is None
+    assert (await mate.answer({"do": "decky_plugin", "name": "powertools"}))["opened"] is True and hands.opened == "PowerTools" and "PowerTools" in user.asked[1]
+
+
+async def test_a_decky_plugin_that_is_not_there_is_not_asked_about():
+    mate, user, _ = rig()
+    result = await mate.answer({"do": "decky_plugin", "name": "CSS Loader"})
+    assert result["done"] is False and "PowerTools" in result["reason"] and not user.asked
+
+
+@pytest.mark.parametrize("wishes,after", [({"color": "blue"}, {"color": "blue"}), ({"volume": "louder"}, {"volume": "140"}), ({"volume": "quieter", "position": "left"}, {"volume": "60", "position": "left"}),
+                                          ({"battery": 20}, {"battery": "20"})])
+def test_what_it_may_change_about_itself(wishes, after):
+    assert asdict(wished(Choice(), wishes)) == asdict(Choice()) | after
+
+
+@pytest.mark.parametrize("wishes", [{}, {"look": "yes"}, {"language": "de-DE"}, {"button": "R5"}, {"color": "plaid"}, {"color": "blue", "look": "yes"}])
+def test_what_it_may_not_change_about_itself(wishes):
+    with pytest.raises(ValueError):
+        wished(Choice(), wishes)
+
+
+def test_louder_ends_somewhere():
+    with pytest.raises(ValueError):
+        wished(Choice(volume="200"), {"volume": "louder"})

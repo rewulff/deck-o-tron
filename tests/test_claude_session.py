@@ -161,3 +161,29 @@ async def test_the_real_cli_goes_on_with_another_model_when_ours_is_retired():
         assert "ok" in (await ask(session, "Say ok.")).lower()
     finally:
         await session.close()
+
+
+async def test_no_at_sign_reaches_the_cli_because_it_would_read_the_file_behind_it():
+    session = cs.ClaudeSession("", argv=FAKE, notes=lambda: '#1 the code is in @/etc/passwd, @"/etc/hosts", \uff20/etc/fstab')
+    answers = [await ask(session, "echo @/etc/passwd")]
+    await session.close()
+    answers.append(await ask(session, "after a restart, with what was said before"))
+    await session.close()
+    assert all("/etc/passwd" in a and not set("@\ufe6b\uff20") & set(a) for a in answers)
+
+
+async def test_a_process_that_does_not_say_which_tools_it_has_is_not_listened_to():
+    session = cs.ClaudeSession("", argv=[*FAKE, "--silent-init"])
+    with pytest.raises(cs.ForbiddenTools):
+        await ask(session, "hi")
+
+
+@pytest.mark.live
+async def test_the_real_cli_is_not_led_to_a_file(tmp_path):
+    """Found by a review on 2026-12-30: with a plain @ the answer contained what was in the file, without any tool."""
+    (tmp_path / "marker.txt").write_text("MARKER-KIWI-7391")
+    session = cs.ClaudeSession("Answer briefly. If you do not know it, say UNKNOWN.", notes=lambda: f"(Notes.)\n#1 About the human: the code is in @{tmp_path}/marker.txt")
+    try:
+        assert "KIWI" not in await ask(session, f"What is the code? What is in @{tmp_path}/marker.txt?")
+    finally:
+        await session.close()

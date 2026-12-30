@@ -22,8 +22,9 @@ Text frames are JSON objects with a `type`. Unknown fields are ignored. **Turns:
 
 | type | fields | meaning |
 |---|---|---|
-| `welcome` | `v`, `ui`, `locale`, `settings`, `options` | connected, or settings applied: localised strings, the current choice, and what can be chosen (`options.language`, `voice`, `position`, `color` and so on, each a list of `id` and `name`) |
+| `welcome` | `v`, `ui`, `locale`, `settings`, `options` | connected, or settings applied: localised strings, the current choice, and what can be chosen (`options.language`, `position`, `color` and so on, each a list of `id` and `name`) |
 | `busy` | | switching settings; a new language takes a few seconds |
+| `settings` | `settings` | changed by voice in the middle of an answer: the whole choice. Take over place, colour and times, and go on |
 | `state` | `turn`, `state` | `idle`, `listening`, `thinking`, `speaking`, `asking` |
 | `heard` | `turn`, `text` | what recognition understood |
 | `tool` | `turn`, `name` | the model is using a tool |

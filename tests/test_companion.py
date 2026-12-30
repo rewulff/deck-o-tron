@@ -7,8 +7,7 @@ import pytest
 from deckotron.__main__ import change_settings, show
 from deckotron.answer import MOODS
 from deckotron.effects import STYLES
-from deckotron.companion import LOCALES, OPTIONS, Choice, Companion, button_names, system_prompt
-from deckotron.voices import EFFECTS
+from deckotron.companion import LOCALES, OPTIONS, Choice, Companion, button_names, system_prompt, describe, placed
 
 
 class Session:
@@ -59,17 +58,10 @@ def test_the_model_knows_the_games_the_contract_and_the_language_variety(name):
 
 async def test_english_switches_everything_at_once(companion):
     german = companion.session
-    await companion.change(Choice("en-US", "small"))
+    await companion.change(Choice("en-US"))
     assert companion.session.language == "en" and not german.open
     assert companion.transcribe(b"") == "en"
     assert companion.describe()["ui"]["history"] == "History"
-
-
-async def test_another_voice_keeps_the_conversation_and_sounds_different(companion):
-    session, small = companion.session, b"".join(companion.voice.speak("x"))
-    await companion.change(Choice("de-DE", "big"))
-    assert companion.session is session and session.open
-    assert b"".join(companion.voice.speak("x")) != small
 
 
 async def test_volume_takes_effect_without_restarting_the_voice(companion):
@@ -80,8 +72,8 @@ async def test_volume_takes_effect_without_restarting_the_voice(companion):
 
 
 async def test_the_choice_survives_a_restart(companion, tmp_path):
-    await companion.change(Choice("en-US", "big"))
-    assert Companion(Session, None, None, tmp_path / "settings.json").choice == Choice("en-US", "big")
+    await companion.change(Choice("en-US", "left"))
+    assert Companion(Session, None, None, tmp_path / "settings.json").choice == Choice("en-US", "left")
 
 
 @pytest.mark.parametrize("content", ["", "[]", '{"language":"xx","voice":"small"}', '{"nope":1}'])
@@ -91,17 +83,17 @@ def test_a_broken_settings_file_means_defaults(tmp_path, content):
 
 
 def test_the_command_line_changes_one_setting_and_keeps_the_others(tmp_path, capsys):
-    assert change_settings(tmp_path, ["voice=big", "language=de-DE"]) == 0
+    assert change_settings(tmp_path, ["color=blue", "language=de-DE"]) == 0
     assert change_settings(tmp_path, ["position=bottom-left"]) == 0
-    assert Companion(Session, None, None, tmp_path / "settings.json").choice == Choice("de-DE", "big", "bottom-left")
+    assert Companion(Session, None, None, tmp_path / "settings.json").choice == Choice("de-DE", "bottom-left", color="blue")
     assert change_settings(tmp_path, ["position=moon"]) == 2
     assert "bottom-left" in capsys.readouterr().err
     assert change_settings(tmp_path, []) == 0
 
 
-def test_settings_from_before_there_were_positions_still_count(tmp_path):
-    (tmp_path / "s.json").write_text('{"language":"en-US","voice":"big"}')
-    assert Companion(Session, None, None, tmp_path / "s.json").choice == Choice("en-US", "big", "top-right")
+def test_settings_of_an_older_version_still_count(tmp_path):
+    (tmp_path / "s.json").write_text('{"language":"de-DE","voice":"big","color":"blue"}')         # the choice of a voice is gone, positions came later
+    assert Companion(Session, None, None, tmp_path / "s.json").choice == Choice("de-DE", "top-right", color="blue")
 
 
 def test_one_setting_at_a_time():
@@ -118,22 +110,22 @@ def test_describe_is_json_for_the_plugin(tmp_path, capsys):
 
 
 async def test_unknown_settings_are_ignored(companion):
-    await companion.change(Choice("../../etc", "small"))
+    await companion.change(Choice("../../etc"))
     assert companion.choice == Choice("de-DE")
 
 
 async def test_if_the_new_language_fails_the_old_one_stays(companion):
     Session.broken = "en"
     with pytest.raises(RuntimeError):
-        await companion.change(Choice("en-US", "big"))
+        await companion.change(Choice("en-US"))
     assert companion.choice == Choice("de-DE") and companion.session.open and Piper.running == 1
 
 
 async def test_only_one_voice_runs_and_moving_the_eyes_does_not_restart_it(companion):
     voice = companion.voice
-    await companion.change(Choice("de-DE", "small", "left"))
+    await companion.change(Choice("de-DE", "left"))
     assert companion.voice is voice
-    await companion.change(Choice("en-US", "big", "left"))
+    await companion.change(Choice("en-US", "left"))
     assert companion.voice is not voice and Piper.running == 1
     await companion.close()
     assert Piper.running == 0
@@ -142,7 +134,7 @@ async def test_only_one_voice_runs_and_moving_the_eyes_does_not_restart_it(compa
 def test_the_body_can_offer_every_option(tmp_path):
     options = Companion(Session, None, None).describe()["options"]
     assert [o["name"] for o in options["language"]] == ["Deutsch", "English"]
-    assert {o["id"] for o in options["voice"]} == set(EFFECTS)
+    assert "voice" not in options
     assert [o["id"] for o in options["button"]] == ["L5", "R5", "L4", "R4", "View+L5"]
     assert all(f"setting_{name}" in LOCALES[language]["ui"] for name in options for language in LOCALES)
     assert all(o["name"] != o["id"] for name in options if name != "button" for o in options[name])
@@ -154,9 +146,17 @@ def test_the_body_can_offer_every_option(tmp_path):
 def test_the_tour_names_the_chosen_buttons_and_fits_the_bubble(language, talk):
     names = button_names(talk, LOCALES[language]["ui"])
     assert len({names["button"], names["yes"], names["no"]}) == 3
-    for step in LOCALES[language]["tour"]:
+    for step in placed(LOCALES[language], "Anthropic")["tour"]:
         said = step["say"].format(**names) if "say" in step else " ".join(part["say"] for part in step["scene"])
         shown = step["show"].format(**names)
         assert all(part["mood"] in MOODS and part.get("style", "grand") in STYLES for part in step.get("scene", []))
         assert step["mood"] in MOODS and "{" not in shown + said and len(shown) <= 120
-    assert names["button"] in LOCALES[language]["tour"][1]["show"].format(**names)
+    assert names["button"] in placed(LOCALES[language], "Anthropic")["tour"][1]["show"].format(**names)
+
+
+@pytest.mark.parametrize("language", LOCALES)
+def test_the_texts_name_the_place_where_the_words_go(language):
+    here = placed(LOCALES[language], "server.lan")
+    said = json.dumps([here["ui"]["plugin_privacy"], here["ui"]["ask_look"], here["tour"]], ensure_ascii=False)
+    assert said.count("server.lan") >= 4 and "Anthropic" not in said and "{place}" not in json.dumps(here)
+    assert describe(Choice(language), "server.lan")["ui"]["ask_look"].count("server.lan") == 1

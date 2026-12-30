@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .effects import ECHO_S, EFFECTS, GRAND_GAIN, STYLES
+from .effects import ECHO_S, GRAND_GAIN, STYLES
 
 AUDIBLE = 300           # of 32768
 LEAD_S = 0.02
@@ -121,10 +121,10 @@ def echoing_end(x: np.ndarray, rate: int) -> np.ndarray:
 
 
 class Robot:
-    """A Piper voice with one of the EFFECTS on top. ``start(speed)`` starts the voice."""
+    """A Piper voice with one of the VOICES on top. ``start(speed)`` starts the voice."""
 
-    def __init__(self, start: Callable[[float], Piper], effect: str) -> None:
-        self._effect = dict(EFFECTS[effect])
+    def __init__(self, start: Callable[[float], Piper], effect: dict) -> None:
+        self._effect = dict(effect)
         self._piper = start(self._effect.pop("speed"))
         self.rate, self.gain = self._piper.rate, 1.0
 

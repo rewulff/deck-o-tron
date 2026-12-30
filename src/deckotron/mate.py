@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
 
+from .deck.trouble import harmless
 from .memory import ASKED, LENGTH, Memory, tidy
 
 log = logging.getLogger(__name__)
@@ -61,6 +62,10 @@ class PretendHands:
             self.opened = values["page"]
         if action == "stop":
             self.state["game"] = None
+        if action == "plugins":
+            return {"names": ["Deck-o-Tron", "Decky LSFG-VK", "Games Prefix Manager", "MagicPods", "PowerTools", "Notebook", "Storage Cleaner", "ProtonDB Badges", "vibrantDeck"]}
+        if action == "open_plugin":
+            self.opened = values["name"]
         return dict(self.state)
 
 
@@ -129,6 +134,12 @@ def game_id(appid: int) -> str:
     return str(appid << 32 | 0x02000000 if appid >= 1 << 31 else appid)
 
 
+def several(notes: list[dict]) -> str:
+    """Notes for the bubble. What does not fit is counted, never left out in silence."""
+    shown = [n["text"] for n in notes[:3]]
+    return " / ".join(shown) + (f" (+{len(notes) - 3})" if len(notes) > 3 else "")
+
+
 class Mate:
     """``confirm(text)`` asks the user and returns True only for a pressed Yes. ``ui()`` gives the strings in the current language."""
 
@@ -137,11 +148,14 @@ class Mate:
                  pin: Callable[[str], None] = lambda text: None, tour: Callable[[], bool] = lambda: False,
                  screen=None, may_look: Callable[[], str] = lambda: "ask", looking: Callable[[], Awaitable[None]] | None = None,
                  sessions: Callable[[int], list] = lambda appid: [], notes: Path | None = None,
-                 memory: Memory | None = None, heard: Callable[[], str] = lambda: "",
-                 offer: Callable[[str, str, Callable[[], str]], Awaitable[None]] | None = None) -> None:
+                 memory: Memory | None = None, heard: Callable[[], str] = lambda: "", has_read: Callable[[], bool] = lambda: False,
+                 offer: Callable[[str, str, Callable[[], str]], Awaitable[None]] | None = None,
+                 adjust: Callable[[dict], Awaitable[dict]] | None = None) -> None:
         """``pin(text)`` puts a checked text into the bubble in place of the model's. ``looking()`` shows the user that a picture is taken.
-        ``heard()`` is what the user has just said; ``offer(text, label, take_back)`` shows what was done, with a button that takes it back."""
-        self._memory, self._heard, self._offer = memory, heard, offer
+        ``heard()`` is what the user has just said; ``has_read()`` tells whether a foreign text came in since then; ``offer(text, label, take_back)`` shows what was done, with a button that takes it back.
+        ``adjust(wishes)`` changes the companion's own settings."""
+        self._memory, self._heard, self._offer, self._has_read = memory, heard, offer, has_read
+        self._adjust = adjust
         self._sessions, self._notes = sessions, notes       # when a game ran; a file for launch options that are taken away
         self._screen, self._may_look, self._looking = screen or NoScreen(), may_look, looking
         self._confirm, self._ui, self.hands, self._library = confirm, ui, hands or NoHands(), library
@@ -152,7 +166,7 @@ class Mate:
     async def answer(self, request: dict) -> dict:
         """A tool call: always an answer, never an exception."""
         actions = {"performance": self.performance, "change_performance": self.change, "undo": self.undo, "start_game": self.start,
-                   "stop_game": self.stop, "show_place": self.show,
+                   "stop_game": self.stop, "show_place": self.show, "adjust": self.adjust, "decky_plugin": self.decky_plugin,
                    "start_tour": self.tour, "look": self.look,
                    "launch_options": self.launch_options, "remember": self.remember, "forget": self.forget}
         try:
@@ -175,8 +189,9 @@ class Mate:
         game = await asyncio.to_thread(self._screen.game) if about == "game" else None
         if game and text.casefold().startswith(game.casefold()):         # the game is noted anyway
             text = text[len(game):].lstrip(" :,-–") or text
-        old = [n for n in await asyncio.to_thread(memory.notes) if n["id"] in (instead_of or [])]
-        if not await self._wanted("remember", ui["ask_note"].format(text=tidy(text)[:LENGTH])):
+        old = [n for n in await asyncio.to_thread(memory.notes) if n["id"] in (instead_of or []) and n["game"] == game]
+        replaced = " " + ui["note_instead"].format(text=several(old)) if old else ""
+        if not await self._wanted("remember", ui["ask_note"].format(text=tidy(text)[:LENGTH]) + replaced):
             raise Refused("the user did not want it noted")
         try:
             note = await asyncio.to_thread(memory.add, text, game, [n["id"] for n in old])
@@ -186,7 +201,7 @@ class Mate:
         def take_back() -> str:
             memory.put_back(old, without=[note["id"]])
             return ui["note_dropped"]
-        shown = (ui["noted_game"].format(game=game) if game else ui["noted"]) + " " + note["text"]
+        shown = (ui["noted_game"].format(game=game) if game else ui["noted"]) + " " + note["text"] + replaced
         if self._offer:
             await self._offer(shown, ui["note_undo"], take_back)
         return {"done": True, "noted": note["text"], "about": game or "the user", "note": "the bubble shows it already; answer in one short sentence"}
@@ -194,8 +209,8 @@ class Mate:
     async def forget(self, ids: list) -> dict:
         memory, ui = self._notebook(), self._ui()
         ids = [i for i in ids if type(i) is int]
-        going = [n["text"] for n in await asyncio.to_thread(memory.notes) if n["id"] in ids]
-        if going and not await self._wanted("forget", ui["ask_forget"].format(text=" / ".join(going)[:LENGTH])):
+        going = [n for n in await asyncio.to_thread(memory.notes) if n["id"] in ids]
+        if going and not await self._wanted("forget", ui["ask_forget"].format(text=several(going))):
             raise Refused("the user wants to keep it")
         gone = await asyncio.to_thread(memory.forget, ids)
         if not gone:
@@ -205,7 +220,7 @@ class Mate:
             memory.put_back(gone)
             return ui["note_kept"]
         if self._offer:
-            await self._offer(ui["forgotten"] + " " + " / ".join(n["text"] for n in gone), ui["note_undo"], take_back)
+            await self._offer(ui["forgotten"] + " " + several(gone), ui["note_undo"], take_back)
         return {"done": True, "forgotten": [n["text"] for n in gone], "note": "the bubble shows it already; answer in one short sentence"}
 
     def _notebook(self) -> Memory:
@@ -215,7 +230,7 @@ class Mate:
 
     async def _wanted(self, what: str, question: str) -> bool:
         """Whether the user's own last sentence asks for this, or a pressed Yes does. What the model has read somewhere is neither."""
-        if ASKED[what].search(self._heard()):
+        if ASKED[what].search(self._heard()) and not self._has_read():
             return True
         async with self._one:
             return await self._confirm(question)
@@ -305,7 +320,7 @@ class Mate:
             options = (await self.hands.do("launch_options", appid=appid))["options"]
             if action == "put_back":
                 if options.strip():
-                    raise Refused(f"{title} has launch options already: {options[:200]}")
+                    raise Refused(f"{title} has launch options already: {harmless(options)}")
                 if done := await self._undo_options(appid):
                     return done
                 raise Refused(f"no launch options of {title} were removed with this program, so there is nothing to put back")
@@ -318,7 +333,7 @@ class Mate:
             await self.hands.do("launch_options", appid=appid, wanted="", expected=options)
             if action == "remove":
                 self._undo.append((title, {"appid": appid, "options": options}))
-                return {"done": True, "now": f"{title} has no launch options any more", "removed": options, "note": "the user can have it undone"}
+                return {"done": True, "now": f"{title} has no launch options any more", "removed": harmless(options), "note": "the user can have it undone"}
             try:
                 ran = await self._watched_start(appid)
             finally:
@@ -352,7 +367,7 @@ class Mate:
                     raise Refused("the user did not confirm it, nothing was changed")
                 await self._put_back(int(appid), note["options"])
                 self._undo = [entry for entry in self._undo if entry[1].get("appid") != int(appid)]
-                return {"done": True, "now": f"{note['title']} has its launch options again: {note['options']}"}
+                return {"done": True, "now": f"{note['title']} has its launch options again: {harmless(note['options'])}"}
         return None
 
     async def undo(self) -> dict:
@@ -424,6 +439,32 @@ class Mate:
                 return {"done": True, "where": where, "opened": False, "note": "the user has read where it is and did not want the page opened"}
             await self.hands.do("open", page=page)
             return {"done": True, "where": where, "opened": True}
+
+    async def decky_plugin(self, name: str | None = None) -> dict:
+        """The installed Decky plugins by name, or the page of one of them. They are only opened, never operated."""
+        names = (await self.hands.do("plugins"))["names"]
+        if not name:
+            return {"done": True, "installed": names, "note": "if one of them fits, call this again with its name to open it. You cannot see or change what is in it"}
+        found = {plain(n): n for n in names}
+        if not (title := found.get(plain(str(name)))):
+            raise Refused(f"no Decky plugin is called {name!r}; installed: {', '.join(names)}")
+        where = f"Decky > {title}"
+        async with self._one:
+            if not await self._confirm(self._ui()["ask_open"].format(where=where)):
+                self._pin(where)
+                return {"done": True, "where": where, "opened": False, "note": "the user has read where it is and did not want it opened"}
+            await self.hands.do("open_plugin", name=title)
+            return {"done": True, "where": where, "opened": True, "note": "the page is open; the user has to do the rest there"}
+
+    async def adjust(self, **wishes) -> dict:
+        """The companion's own looks and voice: no question before it, because nothing of the Deck changes and a word brings the old state back."""
+        if not self._adjust:
+            raise Refused("not available here")
+        try:
+            changed = await self._adjust(wishes)
+        except ValueError as no:
+            raise Refused(str(no)) from None
+        return {"done": True, "changed": changed}
 
     async def _playing(self) -> dict:
         state = await self.hands.do("read")
@@ -521,7 +562,7 @@ class RemoteHands:
             self._open.pop(number, None)
         if "unknown action" in str(reply.get("error")):
             raise Refused("the installed Decky plugin of Deck-o-Tron is too old for this. The user has to install the current plugin, "
-                          "for example the ZIP file in the Downloads folder; nothing was changed")
+                          "in the Deck-o-Tron menu or from its page on GitHub; nothing was changed")
         if "error" in reply:
             raise Refused(f"Steam refused: {reply['error']}")
         return reply["result"]

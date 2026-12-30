@@ -10,6 +10,7 @@ import os
 import platform
 import shutil
 import sys
+import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable, Iterator
@@ -126,6 +127,7 @@ def setup(runtime: Path, items: list[Download], tell: Callable = printed) -> int
         before += d.size
         if _sha256(part) != d.sha256:
             tell("failed", text=f"checksum mismatch, not installed: {part}", reason="checksum")
+            part.unlink()           # or the next try would go on with it
             return 1
         if d.unpack:
             fresh = target.with_name(target.name + ".new")
@@ -147,10 +149,18 @@ def setup(runtime: Path, items: list[Download], tell: Callable = printed) -> int
 
 
 def _load(url: str, file: Path) -> Iterator[int]:
-    """Bytes so far, every few megabytes, first 0."""
-    done = 0
+    """Bytes so far, every few megabytes. Goes on with a part that is there already, if the server can do that; the checksum decides in the end."""
+    done = file.stat().st_size if file.exists() else 0
     yield done
-    with urllib.request.urlopen(url, timeout=60) as source, file.open("wb") as out:
+    try:
+        source = urllib.request.urlopen(urllib.request.Request(url, headers={"Range": f"bytes={done}-"} if done else {}), timeout=60)
+    except urllib.error.HTTPError as exc:
+        if not done or exc.code != 416:         # 416: there is nothing after this part, so it is complete or wrong
+            raise
+        return
+    if getattr(source, "status", 200) != 206:
+        done = 0
+    with source, file.open("ab" if done else "wb") as out:
         while block := source.read(8 << 20):
             out.write(block)
             done += len(block)

@@ -12,12 +12,17 @@ from pathlib import Path
 
 LENGTH, MOST = 160, {"user": 30, "game": 30}       # characters of a note; notes about the user, and about each game
 
-# A sentence with one of these asks for it plainly. Without one the user is asked first, because recognition mishears, and because a text on the
-# screen or in a log must never change the notes by itself.
-ASKED = {"remember": re.compile(r"\b(\w*merk\w*|notier\w*|noti[zt]\w*|schreib\w*|speicher\w*|behalt\w*|zettel\w*|denk (dran|daran)|halt\w* .*fest|vergiss (\w+ )?nicht|"
-                                r"nicht vergessen|remember\w*|notes?|memori[sz]e|write|jot|save|store|keep|don'?t forget|do not forget)\b", re.I),
-         "forget": re.compile(r"\b(vergiss\w*|vergess\w*|lösch\w*|streich\w*|entfern\w*|weg damit|stimmt nicht|falsch\w*|\w*merk\w*|notier\w*|"
-                              r"forget\w*|delete|remove|erase|wrong|remember\w*|notes?)\b", re.I)}
+# A sentence like this asks for it plainly. Any other one is answered with a question first, because recognition mishears, and because a text on the
+# screen or in a log should not change the notes by itself. (One that was read some questions ago can still colour the words of a note that the user asks
+# for now; the bubble shows them, and one button takes the note back.) Rather too narrow than too wide: too narrow costs one press.
+_PLEASE = r"^\W*((ok|okay|hey|bitte|please|and|und|now|jetzt|also|so)\W+)*"
+_NOTE = r"(notiz\w*|zettel\w*|notes?|code\w*|gemerkte\w*|gedächtnis|memory)\b"
+ASKED = {"remember": re.compile(
+             r"\b(merk|merke|merkt|merken|notier|notiere|notiert) (dir|ihr|die|euch|mal|bitte)\b|\bdir\b.*\b(merken|notieren|aufschreiben)\b|\bvergiss (das |es |bitte )?nicht\b|"
+             r"\bdenk (dran|daran)\b|\bschreib\w* (dir|(das|den|die|es) .*auf|.*auf den zettel)|\b(don'?t|do not) forget\b|\b(can|could) you (remember|note) (that|this)\b|"
+             + _PLEASE + r"(merk|merke|notier|notiere|remember|note|memori[sz]e|behalt|behalte|halt .* fest|halte .* fest|(write|jot) .*down|(speicher|speichere|save|store|keep) .*"
+             + _NOTE + ")", re.I),
+         "forget": re.compile(r"\b(vergiss|vergesst)\b(?!( das| es| bitte)? nicht)|" + _PLEASE + r"forget\b|\b(lösch|lösche|streich|streiche|delete|remove|erase)\b.*\b" + _NOTE, re.I)}
 
 
 class Full(ValueError):

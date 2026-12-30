@@ -5,6 +5,7 @@
 # ~/.local/share/deck-o-tron/plugin-before; puts the ZIP into ~/Downloads; then asks Decky to reload this one plugin, with the same
 # call as "Reload" in Decky's plugin list. Brain and body keep running. The first installation, and a changed plugin.json, which
 # belongs to root, need "Install Plugin from ZIP file" in Decky.
+# The folder licenses is left out: only root can add a folder to the plugin. It comes with the ZIP.
 # Back: copy the files from plugin-before to the plugin's folder and reload the plugin in Decky.
 set -eu
 cd "$(dirname "$0")/.."
@@ -19,7 +20,7 @@ if ! ssh -o BatchMode=yes "$host" cat homebrew/plugins/Deck-o-Tron/plugin.json |
   exit 1
 fi
 ssh -o BatchMode=yes "$host" 'mkdir -p ~/.local/share/deck-o-tron/plugin-before && cp -r ~/homebrew/plugins/Deck-o-Tron/. ~/.local/share/deck-o-tron/plugin-before/'
-rsync -r --checksum --inplace --exclude plugin.json "$new/Deck-o-Tron/" "$host:homebrew/plugins/Deck-o-Tron/"
+rsync -r --checksum --inplace --exclude plugin.json --exclude licenses "$new/Deck-o-Tron/" "$host:homebrew/plugins/Deck-o-Tron/"
 rm -r "$new"
 ssh -o BatchMode=yes "$host" 'PYTHONPATH=$(ls -d ~/.local/share/deck-o-tron/app/runtime/python/*/websockets | tail -1) python3 - '"$version" <<'P'
 import json, sys, time, urllib.request

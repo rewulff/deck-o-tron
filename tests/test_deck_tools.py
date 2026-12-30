@@ -14,7 +14,7 @@ def test_handshake_and_tool_list():
     init, tools = rpc({"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
                       {"method": "notifications/initialized"}, {"id": 2, "method": "tools/list"})
     assert init["result"]["protocolVersion"] == "2025-06-18"
-    assert [t["name"] for t in tools["result"]["tools"]] == ["deck_status", "change_performance", "start_game", "stop_game", "show_place", "storage_report", "game_trouble", "launch_options", "look_at_screen", "start_tour", "remember", "forget", "undo_last_change"]
+    assert [t["name"] for t in tools["result"]["tools"]] == ["deck_status", "change_performance", "start_game", "stop_game", "show_place", "decky_plugin", "change_yourself", "storage_report", "game_trouble", "launch_options", "look_at_screen", "start_tour", "remember", "forget", "undo_last_change"]
     assert tools["result"]["tools"][0]["annotations"]["readOnlyHint"] is True
     assert {t["name"] for t in tools["result"]["tools"] if t["annotations"]["readOnlyHint"]} == {"deck_status", "storage_report", "start_tour", "game_trouble", "look_at_screen"}
 

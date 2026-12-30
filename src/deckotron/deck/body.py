@@ -180,6 +180,9 @@ class Body:
                 self.face.mood = "neutral"
                 self.face.bubble("", self._ui.get("changed", "") if changed else "")    # show the new place at once
                 self.face.state("idle", now)
+            case "settings":        # changed by voice, in the middle of an answer
+                self._settings = m["settings"]
+                self.face.settings(self._settings)
             case "busy":
                 await self._quiet()
                 self.face.bubble("", self._ui.get("warming", ""))

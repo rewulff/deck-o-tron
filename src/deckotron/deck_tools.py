@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))     # started as a file, not as a module
 
 from deckotron import lookup  # noqa: E402
+from deckotron.companion import BY_VOICE, OPTIONS  # noqa: E402
 from deckotron.deck import status, trouble  # noqa: E402
 from deckotron.mate import FRAME_RATES, GUIDE, WATTS, Refused, ask_hub, find_game  # noqa: E402
 
@@ -57,6 +58,22 @@ TOOLS = [{
                     "properties": {
         "topic": {"type": "string", "enum": list(GUIDE)},
         "game": {"type": "string", "description": "title of the game, only for topics that begin with game_"}}},
+    "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+}, {
+    "name": "decky_plugin",
+    "description": "The Decky plugins (add-ons) the user has installed, such as PowerTools for processor cores and clock speeds. Without a name: the list. "
+                   "Call it when a setting is asked for that show_place does not know, or a plugin or Decky is mentioned. With the name from the "
+                   "list: opens the page of that plugin; the user confirms it with a button, so do not ask yourself. 'Deck-o-Tron' is your own menu. Speech recognition garbles names: go by "
+                   "what is meant ('CPU course' is about CPU cores), and if one plugin fits, open it instead of asking.",
+    "inputSchema": {"type": "object", "additionalProperties": False, "properties": {"name": {"type": "string"}}},
+    "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+}, {
+    "name": "change_yourself",
+    "description": "Change your own looks and volume, at once and without a question, when the user asks for it: color of the eyes (blue is an ice blue), position "
+                   "on the screen, volume of your voice in percent or 'louder'/'quieter', seconds the bubble "
+                   "and the eyes stay, percent of battery at which you speak up. Only what was asked for. Not the volume or brightness of the Deck.",
+    "inputSchema": {"type": "object", "additionalProperties": False, "minProperties": 1, "properties": {
+        name: {"type": "string", "enum": [*OPTIONS[name], *(("louder", "quieter") if name == "volume" else ())]} for name in BY_VOICE}},
     "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
 }, {
     "name": "storage_report",
@@ -147,6 +164,10 @@ def call(name: str, arguments: dict) -> dict:
         return ask_hub({"do": "stop_game"})
     if name == "show_place":
         return ask_hub({"do": "show_place", "topic": arguments.get("topic", ""), "game": arguments.get("game")})
+    if name == "decky_plugin":
+        return ask_hub({"do": "decky_plugin", "name": arguments.get("name")})
+    if name == "change_yourself":
+        return ask_hub({"do": "adjust", **{key: value for key, value in arguments.items() if key in BY_VOICE}})
     if name == "storage_report":
         return status.storage() if status.is_deck() else json.loads(FIXTURE.with_name("storage_fixture.json").read_text(encoding="utf-8"))
     if name == "game_trouble":

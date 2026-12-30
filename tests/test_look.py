@@ -21,6 +21,7 @@ def deck(tmp_path, monkeypatch):
     tool("gst-launch-1.0", "printf '\\377\\330jpeg\\377\\331'")
     monkeypatch.setenv("PATH", f"{tools}:/usr/bin:/bin")
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(memory))
+    monkeypatch.setattr(look, "WAIT_S", 20)         # a busy computer is not what is tested
     return tool, memory
 
 

@@ -26,9 +26,10 @@ case "$1" in
   logout) [ ! -f "$here/stuck" ] ;;
   notes) cat "$here/notes" ;;
   forget) [ "$2" = all ] && echo '[]' > "$here/notes"; [ "$2" = 7 ] && exit 2; cat "$here/notes" ;;
-  describe) echo '{"settings": {"voice": "big"}}' ;;
+  brain) if [ -n "$2" ]; then read -r wish; echo "$wish" > "$here/wish"; echo '{}'; else echo '{"kind": "own"}'; fi ;;
+  describe) echo '{"settings": {"color": "blue"}}' ;;
   setup) cat "$here/progress"; echo "$(cat "$here/VERSION")" > "$here/setup-of"; [ -f "$here/broken" ] && exit 1; exit 0 ;;
-  set) [ "$2" = language=de-DE ] && exit 0; [ "$2" = voice=big ] || { echo "not possible" >&2; exit 2; } ;;
+  set) [ "$2" = language=de-DE ] && exit 0; [ "$2" = color=blue ] || { echo "not possible" >&2; exit 2; } ;;
 esac
 """
 
@@ -116,7 +117,7 @@ async def test_a_restart_of_decky_alone_does_not_interrupt_a_conversation(deck):
 async def test_settings_and_a_refused_one(deck):
     load, install, folder, errors = deck
     install()
-    assert (await load().change("voice", "big"))["settings"] == {"voice": "big"}
+    assert (await load().change("color", "blue"))["settings"] == {"color": "blue"}
     assert await load().change("voice", "; rm -rf /") is not None and "not possible" in str(errors)
     assert "set voice=; rm -rf /" in (folder / "calls").read_text()       # one argument, never a shell
 
@@ -203,7 +204,7 @@ async def test_a_game_starts_and_ends_through_hub_and_plugin(deck):
 
     async def yes(_):
         return True
-    mate = Mate(yes, lambda: {"ask_start": "{game}?", "ask_stop": "{game}?"}, library=lambda: {2679168736: "Moonlighter"})
+    mate = Mate(yes, lambda: {"ask_start": "{game}?", "ask_stop": "{game}?"}, library=lambda: {2345678912: "Moonlighter"})
     async with Hub(plugin._work.__globals__["HUB"], mate):
         plugin._hub = REAL_ASYNCIO.create_task(plugin._work())
         await until(lambda: not isinstance(mate.hands, NoHands))
@@ -222,7 +223,7 @@ async def test_a_game_starts_and_ends_through_hub_and_plugin(deck):
             return asked.result()
         assert await told(do="start_game", name="Moonlighter") == {"done": True, "now": "Moonlighter is running"}
         assert await told(do="stop_game") == {"done": True, "now": "Moonlighter was closed"}
-        assert orders == [("start", {"game_id": "11506942101619212288"}), ("stop", {"game": "Moonlighter"})]
+        assert orders == [("start", {"game_id": "10074614213990416384"}), ("stop", {"game": "Moonlighter"})]
 
 
 def test_the_plugin_never_uses_steams_calls_that_delete_or_move():
@@ -357,6 +358,8 @@ async def test_without_github_it_says_so_and_keeps_what_it_knew(deck, tmp_path, 
     await plugin.update()
     after = await plugin.update(True)
     assert after["reached"] is False and after["new"]["version"] == "0.7.0" and len(asked) == 2
+    await plugin.update()
+    assert len(asked) == 2                      # and does not try again every time the menu opens
 
 
 async def test_signing_out_switches_it_off_and_a_failure_changes_nothing(deck):
@@ -399,3 +402,15 @@ async def test_the_menu_shows_notes_and_deletes_them(deck):
     assert (await load().notes())[0]["text"] == "Der Code ist 4711"
     assert len(await load().forget("7")) == 1                       # refused: what is there is still shown
     assert await load().forget("all") == [] and "forget all" in (folder / "calls").read_text()
+
+
+async def test_another_brain_starts_a_new_conversation_and_the_key_is_in_no_command_line(deck):
+    load, install, folder, errors = deck
+    assert (await load().brain())["kind"] == "claude"
+    install()
+    plugin = load()
+    await plugin.switch(True)
+    assert await plugin.use_brain({"kind": "own", "address": "http://10.0.0.5/v1", "model": "m", "key": "geheim"}) == {}
+    calls = (folder / "calls").read_text()
+    assert calls.split().count("start") == 2 and "geheim" not in calls + str(errors) + (folder / "env").read_text() and "geheim" in (folder / "wish").read_text()
+    assert (await plugin.brain())["kind"] == "own"

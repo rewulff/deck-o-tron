@@ -1,4 +1,4 @@
-"""What the user can choose, and the engines behind the choice: language (persona, strings, recognition, voice) and voice effect."""
+"""What the user can choose, and the engines behind the choice: language (persona, strings, recognition, voice), looks and volume."""
 import asyncio
 import json
 import logging
@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .deck.buttons import TALK, answers, split
 from .deck.face import COLOURS, POSITIONS
-from .effects import EFFECTS
+from .effects import VOICES
 
 log = logging.getLogger(__name__)
 
@@ -20,7 +20,6 @@ LOCALES = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in s
 @dataclass(frozen=True)
 class Choice:
     language: str = "en-US"
-    voice: str = "small"
     position: str = "top-right"
     button: str = "L5"
     bubble: str = "10"          # seconds an answer stays readable
@@ -41,13 +40,44 @@ class Choice:
 
 OPTIONS = {     # in the order a settings page shows them
     "position": tuple(POSITIONS), "color": tuple(COLOURS), "eyes": ("bubble", "60", "300", "always"), "bubble": ("5", "10", "20", "40"),
-    "volume": tuple(str(n) for n in range(20, 201, 20)), "voice": tuple(EFFECTS), "battery": ("off", "10", "15", "20", "30"), "look": ("ask", "yes", "no"),
+    "volume": tuple(str(n) for n in range(20, 201, 20)), "battery": ("off", "10", "15", "20", "30"), "look": ("ask", "yes", "no"),
     "language": tuple(LOCALES), "button": TALK}
 
 
-def describe(choice: Choice) -> dict:
+BY_VOICE = ("color", "position", "volume", "bubble", "eyes", "battery")       # what it may change about itself when asked to
+# Not the look at the game (a promise about privacy), nor the button and the language (whoever got them by mistake could hardly ask for the old ones).
+
+
+def wished(choice: Choice, wishes: dict) -> Choice:
+    """The choice after what was asked for by voice. ValueError says what is wrong, for the model."""
+    if not wishes or not set(wishes) <= set(BY_VOICE):
+        raise ValueError(f"possible are {', '.join(BY_VOICE)}; everything else is for the user to change in the Deck-o-Tron menu")
+    for name, value in wishes.items():
+        value = str(value)
+        if name == "volume" and value in ("louder", "quieter"):
+            steps = OPTIONS["volume"]
+            at = steps.index(choice.volume) + (2 if value == "louder" else -2)      # one step is hardly heard
+            value = steps[max(0, min(at, len(steps) - 1))]
+            if value == choice.volume:
+                raise ValueError(f"it is at {value} percent already, there is no more")
+        if value not in OPTIONS[name]:
+            raise ValueError(f"{name} can be {', '.join(OPTIONS[name])}")
+        choice = choice.but(name, value)
+    return choice
+
+
+def placed(texts, place: str):
+    """The same texts with the name of the place where the words go."""
+    if isinstance(texts, dict):
+        return {key: placed(value, place) for key, value in texts.items()}
+    if isinstance(texts, list):
+        return [placed(value, place) for value in texts]
+    return texts.replace("{place}", place) if isinstance(texts, str) else texts
+
+
+def describe(choice: Choice, place: str = "Anthropic") -> dict:
     """Everything a body or the Decky plugin needs to show itself and the settings in the current language."""
-    ui = LOCALES[choice.language]["ui"]
+    ui = placed(LOCALES[choice.language]["ui"], place)
     names = {"language": {key: locale["name"] for key, locale in LOCALES.items()}}
     return {"ui": ui, "locale": choice.language, "settings": asdict(choice), "options": {
         option: [{"id": key, "name": f"{key} %" if option in ("volume", "battery") and key.isdigit() else names.get(option, {}).get(key) or ui.get(f"{option}_{key}", key)} for key in keys]
@@ -74,24 +104,24 @@ class Companion:
     """
 
     def __init__(self, new_session: Callable[[dict], object], transcribe: Callable[[bytes, str], str],
-                 start_piper: Callable[[str, float], object], settings_file: Path | None = None) -> None:
+                 start_piper: Callable[[str, float], object], settings_file: Path | None = None, place: str = "Anthropic") -> None:
         self._new_session, self._transcribe, self._start_piper = new_session, transcribe, start_piper
-        self._file = settings_file
+        self._file, self._place = settings_file, place
         self._changing = asyncio.Lock()
         self.choice, self.session, self.voice = self.stored() or Choice(), None, None
 
     @property
     def locale(self) -> dict:
-        return LOCALES[self.choice.language]
+        return placed(LOCALES[self.choice.language], self._place)
 
     def transcribe(self, pcm: bytes) -> str:
         return self._transcribe(pcm, self.locale["speech_language"])
 
     def describe(self) -> dict:
-        return describe(self.choice)
+        return describe(self.choice, self._place)
 
     async def start(self) -> None:
-        await self._apply(self.choice, new_language=True, new_voice=True)
+        await self._apply(self.choice, new_language=True)
 
     async def change(self, choice: Choice) -> None:
         """Switch. A new language starts a new conversation, because the persona is the system prompt."""
@@ -99,8 +129,7 @@ class Companion:
             if not choice.valid:
                 log.warning("ignored unknown settings %s", choice)
             elif choice != self.choice:
-                await self._apply(choice, new_language=choice.language != self.choice.language,
-                                  new_voice=(choice.language, choice.voice) != (self.choice.language, self.choice.voice))
+                await self._apply(choice, new_language=choice.language != self.choice.language)
                 if self._file:
                     with suppress(OSError):
                         save(choice, self._file)
@@ -117,23 +146,22 @@ class Companion:
         if self.voice:
             self.voice.close()
 
-    async def _apply(self, choice: Choice, new_language: bool, new_voice: bool) -> None:
-        locale = LOCALES[choice.language]
+    async def _apply(self, choice: Choice, new_language: bool) -> None:
+        locale = placed(LOCALES[choice.language], self._place)
         from .voices import Robot       # needs numpy, which the menu has to do without before setup
-        voice = await asyncio.to_thread(Robot, partial(self._start_piper, locale["piper_voice"]), choice.voice) if new_voice else self.voice
+        voice = await asyncio.to_thread(Robot, partial(self._start_piper, locale["piper_voice"]), VOICES[locale["speech_language"]]) if new_language else self.voice
         if new_language:
             session = self._new_session(locale)
             try:
                 await session.warm(locale["warm_up"])
             except BaseException:
                 await session.close()
-                if new_voice:
-                    voice.close()
+                voice.close()
                 raise
             old, self.session = self.session, session
             if old:
                 await old.close()
-        if new_voice and self.voice:
+        if new_language and self.voice:
             self.voice.close()
         voice.gain = int(choice.volume) / 100
         self.voice, self.choice = voice, choice
@@ -145,8 +173,8 @@ class Companion:
 
 def load(file: Path) -> Choice | None:
     with suppress(OSError, ValueError, TypeError):     # no file yet, or a broken one
-        choice = Choice(**json.loads(file.read_text()))
-        return choice if choice.valid else None
+        kept = dict(json.loads(file.read_text()))
+        return Choice(**{name: value for name, value in kept.items() if value in OPTIONS.get(name, ())})     # what is not offered any more must not cost the rest
     return None
 
 

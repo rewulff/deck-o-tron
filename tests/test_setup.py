@@ -134,3 +134,35 @@ def test_the_menu_has_its_texts_before_anything_was_loaded(tmp_path):
     done = subprocess.run([sys.executable, "-S", "-m", "deckotron", "describe", "--runtime", str(tmp_path)], capture_output=True, text=True,
                           env={"PYTHONPATH": str(ROOT / "src"), "PATH": "/usr/bin:/bin"}, timeout=20)
     assert done.returncode == 0 and json.loads(done.stdout)["ui"]["setup"] == "Set up", done.stderr
+
+
+def test_an_interrupted_download_goes_on_inside_the_file(tmp_path):
+    import http.server
+    import threading
+    content, asked = bytes(range(256)) * 40, []
+
+    class Shop(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.headers.get("Range"))
+            start = int(asked[-1][6:-1]) if asked[-1] and self.path == "/good" else 0
+            if start >= len(content):
+                self.send_error(416)
+                return
+            self.send_response(206 if start else 200)
+            self.end_headers()
+            self.wfile.write(content[start:])
+
+        def log_message(self, *_):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Shop)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        for path, there in (("good", content[:1000]), ("good", b""), ("good", content), ("cannot", content[:1000])):
+            part = tmp_path / "x.part"
+            part.unlink(missing_ok=True)
+            if there:
+                part.write_bytes(there)
+            assert list(s._load(f"http://127.0.0.1:{server.server_port}/{path}", part))[0] == len(there) and part.read_bytes() == content
+        assert asked == ["bytes=1000-", None, f"bytes={len(content)}-", "bytes=1000-"]
+    finally:
+        server.shutdown()

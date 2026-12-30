@@ -6,6 +6,7 @@ import logging
 import os
 import signal
 import sys
+import tempfile
 from dataclasses import asdict
 from functools import partial
 from pathlib import Path
@@ -17,6 +18,7 @@ RUNTIME, LIMITS, NOTES = Path("runtime"), "limits.json", "notes.json"
 
 
 async def run(args) -> None:
+    from . import which_brain
     from .account import note_limits
     from .brain import Brain, listen
     from .claude_session import BrainError, ClaudeSession
@@ -26,6 +28,7 @@ async def run(args) -> None:
     from .deck.look import Screen
     from .deck.trouble import sessions
     from .ears import Ears
+    from .harness import HarnessSession
     from .mate import Hub, Mate, NoScreen, PretendHands
     from .memory import Memory
     from .voices import Piper
@@ -35,17 +38,23 @@ async def run(args) -> None:
     hub = (args.runtime / "hub.sock").resolve()
     ears = await asyncio.to_thread(Ears, args.ears or args.runtime / "models" / EARS, games)
     memory, screen = Memory(args.runtime / NOTES), Screen() if status.is_deck() else NoScreen()
-    companion = Companion(
-        lambda locale: ClaudeSession(system_prompt(locale, games), model=args.model, earlier=locale["earlier"], reminder=locale["reminder"],
-                                     hub=str(hub), on_limits=partial(note_limits, args.runtime / LIMITS),
-                                     notes=lambda: memory.for_the_model(screen.game(), locale["notes"])),
-        ears.transcribe, lambda name, speed: Piper(args.runtime / "voices" / f"{name}.onnx", args.runtime / PIPER, speed), args.runtime / "settings.json")
+    which = which_brain.load(args.runtime)
+
+    def think(locale: dict):
+        """A new conversation with the chosen brain."""
+        more = {"earlier": locale["earlier"], "reminder": locale["reminder"], "hub": str(hub), "notes": lambda: memory.for_the_model(screen.game(), locale["notes"])}
+        if which.kind == "claude":
+            return ClaudeSession(system_prompt(locale, games), model=args.model, on_limits=partial(note_limits, args.runtime / LIMITS), **more)
+        return HarnessSession(system_prompt(locale, games), address=which.address, model=which.model, key_file=which_brain.key_file(args.runtime, which.address),
+                              unknown=locale["ui"]["unknown"], unchanged=locale["ui"]["notes_unchanged"], **more)
+    companion = Companion(think, ears.transcribe, lambda name, speed: Piper(args.runtime / "voices" / f"{name}.onnx", args.runtime / PIPER, speed),
+                          args.runtime / "settings.json", which.place)
     try:
         await companion.start()
         brain = Brain(companion, args.runtime / "usage.json")
         mate = Mate(brain.confirm, lambda: companion.locale["ui"],
                     language=lambda: companion.choice.language, pin=brain.pin, tour=brain.start_tour,
-                    screen=screen, memory=memory, heard=lambda: brain.question, offer=brain.offer, may_look=lambda: companion.choice.look, looking=brain.looking,
+                    screen=screen, memory=memory, heard=lambda: brain.question, has_read=brain.has_read, offer=brain.offer, adjust=brain.adjust, may_look=lambda: companion.choice.look, looking=brain.looking,
                     sessions=partial(sessions, Path.home()), notes=args.runtime / "launch_options.json",
                     library=lambda: status.library(Path.home()) if status.is_deck() else dict(enumerate(games, 10)))
         async with Hub(hub, mate, None if status.is_deck() else PretendHands()), listen(brain, args.port):
@@ -55,7 +64,7 @@ async def run(args) -> None:
             print(f"Deck-o-Tron is awake: http://localhost:{args.port}  (Ctrl+C ends it)", flush=True)
             await asyncio.gather(brain.watch_settings(), brain.watch_battery(partial(status.battery, Path("/"))))
     except BrainError as exc:
-        sys.exit(f"claude does not work: {exc}")
+        sys.exit(f"the brain does not work: {exc}")
     finally:
         await companion.close()
 
@@ -84,8 +93,44 @@ def change_settings(runtime: Path, changes: list[str]) -> int:
 def show(runtime: Path) -> int:
     """Settings, choices and strings as JSON, for the Decky plugin."""
     from .companion import Choice, describe, load
-    print(json.dumps(describe(load(runtime / "settings.json") or Choice()), ensure_ascii=False))
+    from . import which_brain
+    print(json.dumps(describe(load(runtime / "settings.json") or Choice(), which_brain.load(runtime).place), ensure_ascii=False))
     return 0
+
+
+def choose_brain(runtime: Path, changes: list[str]) -> int:
+    """Without changes: which brain thinks, as JSON, never the key. "try" lists the models of what comes in as JSON, "use" keeps it. Both read one
+    line from stdin: {"kind", "address", "model", "key" (null: the one that is kept)}, so that a key is never part of a command line."""
+    from . import which_brain as w
+    now = w.load(runtime)
+    if not changes:
+        last = w.last(runtime)
+        print(json.dumps(asdict(now) | {"place": now.place, "last": asdict(last) | {"has_key": w.key_file(runtime, last.address) is not None}}))
+        return 0
+    try:
+        wish = json.loads(sys.stdin.readline())
+        which, key = w.tidy(str(wish.get("kind")), str(wish.get("address") or ""), str(wish.get("model") or "")), wish.get("key")
+        if changes == ["use"]:
+            if which.kind != "claude" and not which.model:
+                raise ValueError("brain_no_model")
+            w.save(runtime, which, key)
+            print("{}")
+            return 0
+        if key is None:
+            print(json.dumps({"models": w.models(which, w.key_file(runtime, which.address))}))
+            return 0
+        with tempfile.TemporaryDirectory(dir=runtime) as folder:        # only its owner can look into it
+            file = Path(folder) / "key"
+            file.write_text(key)
+            print(json.dumps({"models": w.models(which, file if key.strip() else None)}))
+        return 0
+    except ValueError as no:
+        why = str(no)
+        if why == "brain_no_list" and changes == ["try"] and (names := w.known(runtime, which.address)):
+            print(json.dumps({"models": names, "known": True}))
+            return 0
+        print(json.dumps({"problem": why if why.startswith("brain_") else "brain_no_list"}))
+        return 0
 
 
 def main() -> None:
@@ -93,15 +138,15 @@ def main() -> None:
         prog="deck-o-tron", description=__doc__,
         epilog="Side effects: 'setup' downloads about 910 MB into the runtime folder: speech models, voices and the speech program Piper, "
                "which has its own licence (GPL-3.0). 'run' listens on 127.0.0.1, starts one "
-               "isolated claude process that uses the logged-in subscription, and counts its tokens in runtime/usage.json. "
+               "isolated claude process that uses the logged-in subscription, or asks the address chosen with 'brain', and counts the tokens in runtime/usage.json. "
                "'install-claude' runs Anthropic's official installer for Claude Code, unchanged, in the home directory. "
                "'logout' signs Claude Code out on this device, for every program that uses it here. "
                "'notes' shows what it was asked to remember, 'forget' removes some of it from runtime/notes.json for good. "
                "'tour' lets the running brain show what it can do. "
                "'set' changes runtime/settings.json, as the side panel does; a running brain follows it. "
                "No Steam Deck is contacted.")
-    parser.add_argument("action", nargs="?", choices=("run", "setup", "set", "describe", "account", "login", "logout", "tour", "install-claude", "notes", "forget"), default="run")
-    parser.add_argument("changes", nargs="*", metavar="name=value", help="for 'set': language, voice, position, button; alone it shows the choices. For 'forget': numbers of notes, or 'all'")
+    parser.add_argument("action", nargs="?", choices=("run", "setup", "set", "describe", "account", "login", "logout", "tour", "install-claude", "notes", "forget", "brain"), default="run")
+    parser.add_argument("changes", nargs="*", metavar="name=value", help="for 'set': language, color, position, button; alone it shows the choices. For 'forget': numbers of notes, or 'all'")
     parser.add_argument("--json", action="store_true", help="for 'setup': progress as JSON lines, for the Decky plugin")
     parser.add_argument("--port", type=int, default=8770)
     parser.add_argument("--model", default=MODEL, help=f"claude model, by name or alias (default: {MODEL}; if it is gone, the CLI takes another)")
@@ -114,6 +159,8 @@ def main() -> None:
         sys.exit(setup(args.runtime, everything(), as_json if args.json else printed))
     if args.action == "set":
         sys.exit(change_settings(args.runtime, args.changes))
+    if args.action == "brain":
+        sys.exit(choose_brain(args.runtime, args.changes))
     if args.action in ("notes", "forget"):
         from .memory import Memory
         memory = Memory(args.runtime / NOTES)

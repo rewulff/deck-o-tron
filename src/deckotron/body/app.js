@@ -201,13 +201,23 @@ function sendAudio(forTurn, samples) {
   ws.send(frame);
 }
 
+function looks(settings) {
+  stays = settings;
+  deck.dataset.color = settings.color;
+  deck.dataset.row = /top|bottom/.exec(settings.position)?.[0] ?? 'middle';
+  deck.dataset.col = /left|right/.exec(settings.position)?.[0] ?? 'center';
+}
+
 const on = {
+  settings(m) {
+    looks(m.settings);
+    for (const [name, value] of Object.entries(m.settings)) if (document.getElementById(name)?.tagName === 'SELECT') $(name).value = value;
+  },
   busy() { speaker.stop(); clearTimeout(lingering); face('thinking'); bubble(ui.warming, ''); },
   welcome(m) {
     ui = m.ui;
     retry = 500;
     document.documentElement.lang = m.locale;
-    stays = m.settings;
     $('settings').replaceChildren(...Object.entries(m.options).filter(([name]) => name !== 'button').map(([name, options]) => {
       const label = document.createElement('label'), select = document.createElement('select');
       select.id = name;
@@ -222,10 +232,7 @@ const on = {
     $('history-title').textContent = ui.history;
     $('raw-label').textContent = ui.raw;
     if (!log.querySelector('.q')) { log.replaceChildren(); line('p', 'empty', ui.empty_history); }
-    deck.dataset.color = m.settings.color;
-    const at = m.settings.position;
-    deck.dataset.row = /top|bottom/.exec(at)?.[0] ?? 'middle';
-    deck.dataset.col = /left|right/.exec(at)?.[0] ?? 'center';
+    looks(m.settings);
     bubble('', '');
     face('idle');
     linger();

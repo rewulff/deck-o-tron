@@ -1,4 +1,4 @@
-"""How the eyes, the bubble and their movement look. Geometry from docs/mockups/eyes-states.html, in Deck pixels (1280×800)."""
+"""How the eyes, the bubble and their movement look. In Deck pixels (1280×800)."""
 import math
 import random
 from dataclasses import astuple, dataclass

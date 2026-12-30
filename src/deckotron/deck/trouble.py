@@ -14,6 +14,8 @@ SHORT_S, GOOD_S, TAIL = 60, 60, 4_000_000
 TELLING = re.compile(r"(?i)error|fail|not found|cannot|can't|unable|exiting|abort|assert|exception|crash|missing|denied|no such|unsupported|"
                      r"invalid|out of memory|segfault|fatal|up to date|mismatch|incompatible")
 STEAMS_OWN = re.compile(r"^\[\d+:\d+:|^(Adding|Removing) process|^reaping|^Game Recording|\.dmp\b|libMangoHud|^\[\d{4}-")
+# In launch options somebody may have a server password or a key.
+SECRET = re.compile(r"(?i)([\w+-]*(pass|pwd|token|secret|key|auth|login|user)\w*)([ =:]+)(\"[^\"]*\"|'[^']*'|[^\s%]+)")
 PRIVATE = ((re.compile(r"/(home|run/media)/[^/\s]+(/[0-9a-f-]{36})?"), "~"), (re.compile(r"[\w.+-]+@[\w-]+\.\w+"), "…"), (re.compile(r"\b[A-Za-z0-9_-]{28,}\b"), "…"))
 
 # What a line proves, and what it means. Only what was seen on a real Deck, with its reason, belongs here.
@@ -80,6 +82,14 @@ def messages(home: Path, ran: list[tuple[float, float | None]], healthy: list[tu
     return out[-most:]
 
 
+def harmless(options: str) -> str:
+    """Launch options as the model may see them. The user sees the real ones on the screen."""
+    options = SECRET.sub(r"\1\3…", options)
+    for pattern, instead in PRIVATE:
+        options = pattern.sub(instead, options)
+    return options[:200]
+
+
 def launch_options(home: Path, appid: int) -> str:
     """What the user, or a plugin for them, has put in front of the game."""
     for file in (home / ".local/share/Steam/userdata").glob("*/config/localconfig.vdf"):
@@ -109,6 +119,15 @@ def changed_since(home: Path, appid: int, good: float, options: str) -> list[dic
                 if matters and updated > good:
                     out.append({"name": name, "updated": time.strftime("%Y-%m-%d %H:%M", time.localtime(updated))})
     return out
+
+
+def missing_starter(home: Path, options: str) -> str:
+    """A program that the launch options start the game with, and that is not there: then nothing starts, and no log says why."""
+    for word in options.partition("%command%")[0].split():
+        word = word.strip("\"'")
+        if word.startswith(("~/", "/")) and not Path(word.replace("~", str(home), 1) if word[0] == "~" else word).exists():
+            return word
+    return ""
 
 
 def last_started(home: Path) -> int | None:
@@ -149,7 +168,11 @@ def facts(home: Path, appid: int, now: float | None = None, root: Path = Path("/
     if tool := compatibility_tool(home, appid):
         out["compatibility"] = tool
     if options := launch_options(home, appid):
-        out["launch_options"] = options[:200]
+        out["launch_options"] = harmless(options)
+        if starter := missing_starter(home, options):
+            out["cause_found_in_the_log"] = (f"it is not the log but the launch options: they start the game with {harmless(starter)}, and that file is not there. So the game cannot start. The files of "
+                                             "the game and Proton are not the reason. It is deleted when the plugin that made it is updated or removed. Simplest: remove the launch options. "
+                                             "To keep the add-on: switch it on for this game again in its own plugin")
     everything = all_sessions(home)
     every = everything.get(appid, [])
     good = [(start, end) for start, end in every if end and end - start >= GOOD_S]

@@ -26,7 +26,7 @@ def home(tmp_path):
     (steam / "logs/gameprocess_log.txt").write_text("\n".join([
         f"{stamp(9000)} AppID 620 adding PID 1 as a tracked process \"game", f"{stamp(8990)} AppID 620 adding PID 2 as a tracked process",
         f"{stamp(1800)} Remove 620 from running list",
-        f"{stamp(900)} AppID 11506942101619212288 adding PID 3 as a tracked process \"game", f"{stamp(890)} Remove -1615798560 from running list",
+        f"{stamp(900)} AppID 10074614213990416384 adding PID 3 as a tracked process \"game", f"{stamp(890)} Remove -1949288384 from running list",
         f"{stamp(600)} AppID 620 adding PID 4 as a tracked process \"game", f"{stamp(595)} Remove 620 from running list"]))
     (steam / "logs/compat_log.txt").write_text('[x] Mapping AppID 620 to tool "proton-stable" with priority 85\n')
     (steam / "config/config.vdf").write_text('"CompatToolMapping" { "7" { "name" "proton_7" "config" "" } "620" { "name" "" } }')
@@ -48,7 +48,7 @@ def test_a_start_whose_end_was_never_noted_does_not_swallow_the_next(home):
 
 
 def test_an_added_game_has_other_numbers_in_the_log(home):
-    facts = t.facts(home[0], 2679168736, NOW)
+    facts = t.facts(home[0], 2345678912, NOW)
     assert facts["steam_game"] is False and facts["last_starts"] == [{"minutes_ago": 15, "ran": "10 s"}]
     assert "game_check_files" not in [s.get("topic") for s in t.next_steps(facts, {})]
 
@@ -109,7 +109,7 @@ def test_no_answer_is_said_and_harms_nothing(answer):
 
 
 def test_an_added_game_is_never_looked_up(home):
-    entry = b"\x00shortcuts\x00\x000\x00\x02appid\x00" + (2679168736).to_bytes(4, "little") + b"\x01AppName\x00Moonlighter\x00\x08\x08"
+    entry = b"\x00shortcuts\x00\x000\x00\x02appid\x00" + (2345678912).to_bytes(4, "little") + b"\x01AppName\x00Moonlighter\x00\x08\x08"
     file = home[1] / "userdata/7/config/shortcuts.vdf"
     file.parent.mkdir(parents=True)
     file.write_bytes(entry)
@@ -157,3 +157,27 @@ def test_an_unknown_addon_is_still_the_first_suspect_and_files_the_last(home):
     facts = t.facts(home[0], 620, NOW) | {"launch_options": "mangohud %command%"}
     steps = t.next_steps(facts, {})
     assert steps[0]["action"] == "try_without" and "common reason" in steps[0]["why"] and steps[-1]["topic"] == "game_check_files"
+
+
+@pytest.mark.parametrize("options,gone", [("%command% +password hunter2 +connect 1.2.3.4", "hunter2"), ('API_KEY="a b" %command%', "a b"), ("%command% -login max geheim", "max"),
+                                          ("%command% --token=abc123", "abc123")])
+def test_the_model_never_sees_a_password_in_launch_options(options, gone):
+    assert gone not in t.harmless(options) and "%command%" in t.harmless(options)
+
+
+def test_ordinary_launch_options_stay_readable():
+    assert t.harmless("~/lsfg gamemoderun %command% -novid") == "~/lsfg gamemoderun %command% -novid"
+
+
+@pytest.mark.parametrize("options,missing", [("~/lsfg %command%", "~/lsfg"), ("A=1 /opt/gone/x --fast %command%", "/opt/gone/x"), ("~/there %command%", ""),
+                                             ("gamemoderun %command% -path /not/ours", ""), ("%command%", ""), ("", "")])
+def test_a_starter_that_is_gone_is_found(tmp_path, options, missing):
+    (tmp_path / "there").touch()
+    assert t.missing_starter(tmp_path, options) == missing
+
+
+def test_a_game_whose_starter_is_gone_needs_no_log_to_be_explained(home, monkeypatch):
+    monkeypatch.setattr(t, "launch_options", lambda *_: "~/lsfg %command%")
+    facts = t.facts(home[0], 620, NOW)
+    step = t.next_steps(facts, {})[0]
+    assert "~/lsfg" in facts["cause_found_in_the_log"] and (step["tool"], step["action"]) == ("launch_options", "try_without")

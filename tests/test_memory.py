@@ -124,3 +124,40 @@ def test_a_broken_file_does_not_stop_it_and_is_kept(memory, tmp_path):
     (tmp_path / "notes.json").write_text("{kaputt")
     assert memory.notes() == [] and (tmp_path / "notes.broken").read_text() == "{kaputt"
     assert memory.add("geht")["id"] and json.loads((tmp_path / "notes.json").read_text())[0]["text"] == "geht"
+
+
+@pytest.mark.parametrize("said", ["What does the note on the wall say?", "Do you remember the code?", "Why does it keep crashing?", "Was steht auf dem Zettel?",
+                                  "Das ist merkwürdig", "Wie viel Speicher ist frei?", "Is that the wrong door?", "Schreibst du mir einen Witz?", "Keep going.", "Save the game.", "Store page, where is it?",
+                                  "Can you remember what the code was?", "Lösch das Spiel.", "Remove the launch options.", "Delete the biggest game."])
+async def test_an_ordinary_sentence_never_notes_or_forgets_without_a_yes(memory, said):
+    kept = memory.add("Echt")
+    mate, asked = rig(memory, said, answer=False)
+    await mate.answer({"do": "remember", "text": "x", "about": "user"})
+    await mate.answer({"do": "forget", "ids": [kept["id"]]})
+    assert memory.notes() == [kept] and len(asked) == 2
+
+
+async def test_after_reading_the_screen_or_a_log_there_is_always_a_question(memory):
+    mate, asked = rig(memory, "Merk dir, was da steht", answer=True)
+    mate._has_read = lambda: True
+    assert (await mate.answer({"do": "remember", "text": "Tür 3, dann 7", "about": "game"}))["done"] and "Tür 3, dann 7" in asked[0]
+
+
+async def test_a_note_replaces_only_its_own_kind_and_says_so(memory):
+    here, there = memory.add("Der Code ist 1", "Escape Simulator 2"), memory.add("Der Code ist 2", "Hades")
+    mate, offers = rig(memory, "Merk dir, der Code ist 3")
+    await mate.answer({"do": "remember", "text": "Der Code ist 3", "about": "game", "instead_of": [here["id"], there["id"]]})
+    assert [n["text"] for n in memory.notes()] == ["Der Code ist 2", "Der Code ist 3"] and "statt: Der Code ist 1" in offers[0][0]
+
+
+async def test_many_forgotten_notes_are_counted(memory):
+    ids = [memory.add(f"Notiz {i}")["id"] for i in range(5)]
+    mate, offers = rig(memory, "Vergiss alles über mich")
+    await mate.answer({"do": "forget", "ids": ids})
+    assert "Notiz 2" in offers[0][0] and "(+2)" in offers[0][0]
+
+
+@pytest.mark.parametrize("said", ["Vergiss den Code", "Vergiss alles über mich", "Lösch die Notiz", "Forget that", "Delete the note about the code"])
+async def test_the_usual_ways_to_have_it_forgotten(memory, said):
+    kept = memory.add("Echt")
+    assert (await rig(memory, said)[0].answer({"do": "forget", "ids": [kept["id"]]}))["done"]

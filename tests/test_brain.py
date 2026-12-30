@@ -30,6 +30,8 @@ class Model:
             self.confirmed = await self.brain.confirm("Bildrate auf 40?")
         if text == "change twice":
             self.both = [await self.brain.confirm("Eins?"), await self.brain.confirm("Zwei?")]
+        if text == "blue":
+            self.changed = await self.brain.adjust({"color": "blue"})
         if text == "tour":
             self.brain.start_tour()
         if text == "where":
@@ -75,7 +77,7 @@ class Companion:
     async def change(self, choice):
         if self.broken or choice.language == "broken":
             raise RuntimeError("x")
-        self.changes.append(choice.voice)
+        self.changes.append(choice.color)
         self.choice = choice
 
 
@@ -240,22 +242,22 @@ async def test_a_dead_voice_still_shows_the_answer(body, monkeypatch):
 async def test_new_settings_stop_the_answer_and_are_confirmed(body):
     await body.say("slow")
     await body.until("audio")
-    await body.ws.send('{"type":"settings","name":"voice","value":"big"}')
+    await body.ws.send('{"type":"settings","name":"color","value":"blue"}')
     got = await body.until("welcome")
-    assert "busy" in kinds(got) and got[-1]["settings"] == ["big"]
+    assert "busy" in kinds(got) and got[-1]["settings"] == ["blue"]
     await body.say("Hallo")
     await body.until("done", turn=2)
 
 
 async def test_failed_settings_leave_a_working_dialog(body, rig):
     rig[3].broken = True
-    await body.ws.send('{"type":"settings","name":"voice","value":"big"}')
+    await body.ws.send('{"type":"settings","name":"color","value":"blue"}')
     assert (await body.until("welcome"))[-1]["settings"] == []
     await body.say("Hallo")
     await body.until("done")
 
 
-async def test_a_new_voice_is_heard_at_once_and_a_press_ends_the_sample(body, rig):
+async def test_a_new_volume_is_heard_at_once_and_a_press_ends_the_sample(body, rig):
     await body.say("Hallo")
     await body.until("done")
     rig[3].stored_choice = Choice(volume="200")
@@ -273,14 +275,14 @@ async def test_moving_the_eyes_makes_no_sound(body, rig):
 
 
 async def test_settings_written_by_somebody_else_reach_the_body(body, rig):
-    rig[3].stored_choice = Choice("en-US", "big", "left")
-    assert (await body.until("welcome"))[-1]["settings"] == ["big"]
+    rig[3].stored_choice = Choice("en-US", "left", color="blue")
+    assert (await body.until("welcome"))[-1]["settings"] == ["blue"]
     await body.say("Hallo")
     await body.until("done")
 
 
 async def test_settings_that_fail_are_not_tried_forever(body, rig):
-    rig[3].stored_choice = Choice("broken", "big", "left")
+    rig[3].stored_choice = Choice("broken", "left")
     await body.until("welcome")
     await asyncio.sleep(0.05)
     await body.say("Hallo")
@@ -455,3 +457,38 @@ async def test_a_retired_model_is_said_in_words_that_help(body, rig):
     await body.say("Hallo")
     got = await body.until("state", state="idle")
     assert next(m for m in got if m["type"] == "hint")["text"] == UI["model"]
+
+
+async def test_nothing_is_written_over_a_question_that_waits_for_yes(body, rig):
+    class Pushy(Model):
+        async def ask(self, text):
+            asking = asyncio.create_task(self.brain.confirm("Spiel beenden?"))
+            await asyncio.sleep(0.05)
+            yield Text("<say>Drück ja.</say><show>Nur ein Test, drück Ja.</show><mood>amused</mood>")
+            await asking
+            yield Done({})
+    rig[3].session = pushy = Pushy()
+    pushy.brain = rig[1].brain
+    await body.say("Hallo")
+    asked = (await body.until("ask"))[-1]
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.3):
+            await body.until("show")
+    await press(body, asked, False, turn=1)
+    assert (await body.until("show"))[-1]["text"].startswith("Nur ein Test")
+
+
+async def test_it_knows_whether_a_foreign_text_came_in(rig):
+    brain = rig[1].brain
+    assert not brain.has_read()
+    brain._used = ["mcp__deck__deck_status"]
+    assert not brain.has_read()
+    brain._used.append("mcp__deck__look_at_screen")
+    assert brain.has_read()
+
+
+async def test_a_new_colour_is_seen_during_the_answer_and_does_not_end_it(body, rig):
+    await body.say("blue")
+    got = await body.until("done")
+    assert kinds(got).index("settings") < kinds(got).index("show") and "busy" not in kinds(got) and next(m for m in got if m["type"] == "settings")["settings"]["color"] == "blue"
+    assert rig[3].choice.color == "blue" and rig[1].changed == {"color": {"before": "red", "now": "blue"}}

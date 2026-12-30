@@ -10,6 +10,7 @@ import random
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import aclosing, suppress
+from dataclasses import asdict
 from datetime import date
 from http import HTTPStatus
 from pathlib import Path
@@ -23,7 +24,8 @@ from . import dialog as d
 from . import protocol
 from .answer import AnswerParser, Mood, Say, Show, for_the_ear
 from .claude_session import BrainError, Done, ModelGone, Text, ToolUse
-from .companion import Choice, Companion, button_names
+from .harness import Unreached
+from .companion import Choice, Companion, button_names, wished
 from .low_battery import LowBattery, texts
 
 log = logging.getLogger(__name__)
@@ -55,6 +57,7 @@ class Brain:
         self.first_time = False              # then the tour begins by itself, once
         self._pinned = ""
         self.question = ""                   # what the user has said last: only that may change the notes
+        self._used: list[str] = []           # tools of the current answer
         self._questions = 0                  # counts every question, so that a Yes belongs to exactly one
         self._last_turn = 0                  # of the body, across a change of settings
         self._reset()
@@ -171,8 +174,16 @@ class Brain:
             self._companion.keep()
         await self._welcome()
         now = self._companion.choice
-        if (now.voice, now.volume, now.language) != (before.voice, before.volume, before.language):
+        if (now.volume, now.language) != (before.volume, before.language):
             self._begin(self._sample(turn))
+
+    async def adjust(self, wishes: dict) -> dict:
+        """What the user has asked it to change about itself, in the middle of the answer."""
+        before = self._companion.choice
+        choice = wished(before, wishes)
+        await self._companion.change(choice)
+        await self._send("settings", settings=asdict(self._companion.choice))
+        return {name: {"before": getattr(before, name), "now": getattr(choice, name)} for name in wishes}
 
     async def _sample(self, turn: int) -> None:
         """Let the user hear what was changed. Outside the dialog: nothing waits for it, and a press ends it."""
@@ -215,7 +226,7 @@ class Brain:
                         self._mic.clear()
                     await self._send("state", turn=turn, state=state)
                 case d.Hint(turn, code):
-                    if code in ("brain", "model"):
+                    if code in ("brain", "model", "unreached"):
                         await self._send("mood", turn=turn, mood="crying")
                     await self._send("hint", turn=turn, text=self._companion.locale["ui"][code])
                 case d.Transcribe(turn):
@@ -256,6 +267,10 @@ class Brain:
         self._offer, self._pinned = (self._questions, take_back), text
         await self._send("show", turn=self._dialog.turn, text=text)
         await self._send("offer", turn=self._dialog.turn, id=self._questions, label=label)
+
+    def has_read(self) -> bool:
+        """Whether the model has seen the screen or a log since the last question: texts that others have written."""
+        return any(name.rsplit("__", 1)[-1] in ("look_at_screen", "game_trouble") for name in self._used)
 
     async def looking(self) -> None:
         """The sign that a picture of the game is taken; it stays until the answer begins."""
@@ -337,13 +352,14 @@ class Brain:
             await self._handle(d.Heard(turn, text))
         except BrainError as exc:
             log.error("turn %d failed: %s", turn, exc)
-            await self._handle(d.Failed(turn, "model" if isinstance(exc, ModelGone) else "brain"))
+            await self._handle(d.Failed(turn, "model" if isinstance(exc, ModelGone) else "unreached" if isinstance(exc, Unreached) else "brain"))
         except Exception:
             log.exception("turn %d failed", turn)
             await self._handle(d.Failed(turn, "brain"))
 
     async def _answer(self, turn: int, question: str) -> None:
-        parser, sentences, tools = AnswerParser(), asyncio.Queue(), []
+        parser, sentences = AnswerParser(), asyncio.Queue()
+        self._used = tools = []
         self._pinned, self._offer, self.question = "", None, question
         speaker = asyncio.create_task(self._speak(turn, sentences))
         try:
@@ -351,6 +367,8 @@ class Brain:
                 async for event in stream:
                     match event:
                         case Text(text):
+                            if self._decision and not self._decision.done():       # neither words nor voice over a question that waits for Yes
+                                await asyncio.wait([self._decision])
                             self._mark("first_text")
                             await self._publish(turn, parser.feed(text), sentences)
                         case ToolUse(name):

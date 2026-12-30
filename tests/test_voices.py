@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from deckotron import voices
+from deckotron.effects import VOICES
 
 RATE = 1000
 
@@ -30,9 +31,9 @@ def test_pure_silence_yields_nothing():
     assert list(voices.without_leading_silence(iter([pcm(0, 0)]), RATE)) == []
 
 
-@pytest.mark.parametrize("effect", voices.EFFECTS)
+@pytest.mark.parametrize("effect", [*VOICES.values(), *voices.STYLES.values()])
 def test_the_effect_is_audible_never_clips_and_survives_odd_input(effect):
-    settings = {k: v for k, v in voices.EFFECTS[effect].items() if k != "speed"}
+    settings = {k: v for k, v in effect.items() if k != "speed"}
     tone = np.sin(np.arange(22050) * 0.05) * 0.9
     out = voices.robot(tone, 22050, **settings)
     assert np.abs(out).max() <= 0.96 and np.sqrt(np.mean(out**2)) > 0.05
@@ -45,13 +46,6 @@ def test_volume_changes_loudness_without_clipping():
     loud = lambda gain: np.sqrt(np.mean(voices.louder(tone.copy(), gain) ** 2))
     assert loud(0.2) < loud(1.0) * 0.25 and loud(1.0) == pytest.approx(np.sqrt(np.mean(tone**2)))
     assert loud(2.0) > loud(1.0) * 1.5 and np.abs(voices.louder(tone * 1.9, 2.0)).max() <= 1.0
-
-
-def test_small_is_higher_than_big():
-    tone = np.sin(2 * np.pi * 200 * np.arange(22050) / 22050)
-    peak = {name: np.argmax(np.abs(np.fft.rfft(voices.robot(tone, 22050, **{k: v for k, v in e.items() if k != "speed"}), 22050)))
-            for name, e in voices.EFFECTS.items()}
-    assert peak["small"] > 200 > peak["big"]
 
 
 @pytest.fixture

@@ -11,7 +11,7 @@ from deckotron import protocol as p
     ('{"type":"release","turn":3}', p.Release(3)),
     ('{"type":"played","turn":3}', p.Played(3)),
     ('{"type":"confirm","turn":3,"id":2,"yes":true}', p.Confirm(3, 2, True)),
-    ('{"type":"settings","name":"voice","value":"big"}', p.Settings("voice", "big")),
+    ('{"type":"settings","name":"color","value":"blue"}', p.Settings("color", "blue")),
 ])
 def test_body_messages(raw, want):
     assert p.decode(raw) == want

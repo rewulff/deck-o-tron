@@ -1,6 +1,6 @@
 # Third-party parts
 
-Deck-o-Tron itself is licensed under MIT (`LICENSE`). This repository contains no third-party code, models or voices, and a few pictures made with other people's tools, see the end; the built Decky plugin contains one small part, see below. Unofficial project, not affiliated with Anthropic or Valve. Checked on 2026-12-29.
+Deck-o-Tron itself is licensed under MIT (`LICENSE`). This repository contains no third-party code, models or voices, and a few pictures made with other people's tools, see the end; the built Decky plugin contains one small part, see below. Unofficial project, not affiliated with Anthropic or Valve. Checked on 2026-12-30.
 
 ## Downloaded by the user with `deck-o-tron setup`
 
@@ -22,7 +22,7 @@ Versions in `uv.lock`. Not part of this repository or the plugin: on a Deck `set
 |---|---|---|
 | websockets | BSD-3-Clause | connection between body and brain |
 | numpy | BSD-3-Clause and others | audio |
-| transcribe-cpp | MIT | speech recognition |
+| transcribe-cpp, transcribe-cpp-native | MIT | speech recognition, and its compiled part |
 | onnxruntime | MIT | runs Piper's voices |
 | pathvalidate | MIT | needed by Piper, which runs as a program of its own |
 | protobuf, flatbuffers, packaging | BSD-3-Clause; Apache-2.0; Apache-2.0 or BSD-2-Clause | needed by onnxruntime |
@@ -30,7 +30,7 @@ Versions in `uv.lock`. Not part of this repository or the plugin: on a Deck `set
 ## In the Decky plugin
 
 The built plugin contains the small connection code of `@decky/api` 1.2.0 (LGPL-2.1, https://github.com/SteamDeckHomebrew/loader-api,
-unchanged); its source is in the npm package. Builds with sign-in by phone also contain `qrcode.react` 4.2.0 (ISC, https://github.com/zpao/qrcode.react); the published ZIP does not. `@decky/ui` and React are not bundled, Decky provides them. The build tools (rollup,
+unchanged; licence text in `licenses/decky-api-LGPL-2.1.txt`); its source is in the npm package. Builds with sign-in by phone also contain `qrcode.react` 4.2.0 (ISC, https://github.com/zpao/qrcode.react); the published ZIP does not. `@decky/ui` and React are not bundled, Decky provides them. The build tools (rollup,
 TypeScript, `@decky/rollup`) are locked in `plugin/pnpm-lock.yaml` and not part of the plugin.
 
 ## Used where it is already installed

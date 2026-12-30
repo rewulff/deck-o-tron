@@ -8,7 +8,8 @@ out=runtime/plugin
 folder=$(mktemp -d)
 mkdir -p "$folder/Deck-o-Tron/dist" "$out"
 cp plugin/plugin.json plugin/package.json plugin/main.py LICENSE THIRD_PARTY.md README.md "$folder/Deck-o-Tron/"
-cp plugin/dist/index.js "$folder/Deck-o-Tron/dist/"
+cp -R licenses "$folder/Deck-o-Tron/"
+sed '/^\/\/# sourceMappingURL=/d' plugin/dist/index.js > "$folder/Deck-o-Tron/dist/index.js"      # the map is not shipped
 # The program itself, which the plugin unpacks into the home directory. In dist, because that is the only folder our update script may write to.
 mkdir "$folder/app"
 rsync -a --exclude __pycache__ src "$folder/app/"

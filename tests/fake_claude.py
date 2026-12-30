@@ -5,7 +5,7 @@ import os
 import sys
 
 KEY = "ANTHROPIC_API_KEY" if "--api-key" in sys.argv else "none"
-EXTRA = [a for a in sys.argv[1:] if a != "--api-key"]
+EXTRA = [a for a in sys.argv[1:] if a not in ("--api-key", "--silent-init")]
 
 
 def out(**event):
@@ -21,7 +21,7 @@ for line in sys.stdin:
     if message["type"] == "control_request":
         continue
     question = message["message"]["content"]
-    out(type="system", subtype="init", tools=["mcp__deck__deck_status", "mcp__deck__change_performance", "mcp__deck__undo_last_change", "mcp__deck__stop_game", "mcp__deck__show_place", "mcp__deck__storage_report", "mcp__deck__start_tour", "mcp__deck__game_trouble", "mcp__deck__look_at_screen", "mcp__deck__launch_options", "mcp__deck__remember", "mcp__deck__forget", "mcp__deck__start_game", *EXTRA], mcp_servers=[{"name": "deck", "status": "connected"}],
+    out(type="system", subtype="other" if "--silent-init" in sys.argv else "init", tools=["mcp__deck__deck_status", "mcp__deck__change_performance", "mcp__deck__undo_last_change", "mcp__deck__stop_game", "mcp__deck__show_place", "mcp__deck__storage_report", "mcp__deck__start_tour", "mcp__deck__decky_plugin", "mcp__deck__change_yourself", "mcp__deck__game_trouble", "mcp__deck__look_at_screen", "mcp__deck__launch_options", "mcp__deck__remember", "mcp__deck__forget", "mcp__deck__start_game", *EXTRA], mcp_servers=[{"name": "deck", "status": "connected"}],
         apiKeySource=KEY)
     if question == "crash":
         sys.exit(1)

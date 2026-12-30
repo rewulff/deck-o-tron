@@ -24,15 +24,15 @@ def deck(tmp_path):
     write(steam + "steamapps/appmanifest_1.acf", '"appid" "1145360"\n"name" "Hades"')
     write(steam + "steamapps/appmanifest_2.acf", '"appid" "2"\n"name" "Proton 11.0"')
     write("sd/steamapps/appmanifest_3.acf", '"appid" "620"\n"name" "Portal 2"')
-    entry = b"\x000\x00\x02appid\x00" + struct.pack("<I", 2679168736) + b"\x01AppName\x00Moonlighter\x00\x01Exe\x00x\x00\x08"
+    entry = b"\x000\x00\x02appid\x00" + struct.pack("<I", 2345678912) + b"\x01AppName\x00Moonlighter\x00\x01Exe\x00x\x00\x08"
     write(steam + "userdata/7/config/shortcuts.vdf", b"\x00shortcuts\x00" + entry + b"\x08\x08")
     write("proc/uptime", "7200.0 1.0")
-    write("proc/99/cmdline", b"reaper\0SteamLaunch\0AppId=2679168736\0--\0game")
+    write("proc/99/cmdline", b"reaper\0SteamLaunch\0AppId=2345678912\0--\0game")
     write("proc/99/stat", "99 (a) b) S " + " ".join(["0"] * 18) + f" {__import__('os').sysconf('SC_CLK_TCK') * 3600} 0")
     return tmp_path, write
 
 
-def facts(tmp_path, app=2679168736):
+def facts(tmp_path, app=2345678912):
     return s.status(tmp_path, tmp_path / "home", {"GAMESCOPE_FOCUSED_APP": app, "GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK": 60, "GAMESCOPE_FPS_LIMIT": 0})
 
 

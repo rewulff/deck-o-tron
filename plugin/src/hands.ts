@@ -150,3 +150,24 @@ export async function open(page: string): Promise<{ opened: string }> {
   Navigation.CloseSideMenus();
   return { opened: page };
 }
+
+/** Decky's own list, the same object its pages use; not part of its interface for plugins, so it may be missing one day. */
+function decky(): any {
+  const state = steam.DeckyPluginLoader?.deckyState;
+  if (!state?.publicState || !state.setActivePlugin) throw new Error("Decky's list of plugins was not found");
+  return state;
+}
+
+/** The names of the plugins that Decky shows. Hidden ones stay hidden here, too. */
+export async function plugins(): Promise<{ names: string[] }> {
+  const { plugins: all, hiddenPlugins } = decky().publicState();
+  return { names: all.map((plugin: any) => String(plugin.name)).filter((name: string) => !hiddenPlugins?.includes(name)) };
+}
+
+/** Open the page of one plugin in the Quick Access Menu. Nothing in it is touched. */
+export async function openPlugin(name: string): Promise<{ opened: string }> {
+  if (!(await plugins()).names.includes(name)) throw new Error("no such plugin");
+  decky().setActivePlugin(name);
+  Navigation.OpenQuickAccessMenu(QuickAccessTab.Decky);
+  return { opened: name };
+}

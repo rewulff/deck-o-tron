@@ -28,7 +28,7 @@ SERVER = "deck"
 MODEL, INSTEAD = os.environ.get("DECKOTRON_MODEL") or "claude-haiku-5-5", "haiku,sonnet"
 OUR_TOOLS = frozenset({"mcp__deck__deck_status", "mcp__deck__change_performance", "mcp__deck__undo_last_change", "mcp__deck__start_game",
                        "mcp__deck__stop_game", "mcp__deck__show_place", "mcp__deck__storage_report",
-                       "mcp__deck__start_tour", "mcp__deck__game_trouble",
+                       "mcp__deck__start_tour", "mcp__deck__game_trouble", "mcp__deck__decky_plugin", "mcp__deck__change_yourself",
                        "mcp__deck__look_at_screen", "mcp__deck__launch_options",
                        "mcp__deck__remember", "mcp__deck__forget"})
 MAX_TURNS = 30      # then restart with a short memory, so the context stays small
@@ -97,6 +97,7 @@ class ClaudeSession:
         self._proc: asyncio.subprocess.Process | None = None
         self._cwd: tempfile.TemporaryDirectory | None = None
         self._turns = 0
+        self._checked = False       # the process has said which tools it has, and they are ours
         self._pending = False       # a turn was sent whose result has not been read yet
         self._memory: deque[tuple[str, str]] = deque(maxlen=MEMORY)
         self._fresh = True
@@ -161,8 +162,11 @@ class ClaudeSession:
             lines = "\n".join(f"- {q}\n  {a}" for q, a in self._memory)
             text = f"{self._earlier}\n{lines}\n\n{text}"
         self._fresh = False
-        finished = False
-        await self._send({"type": "user", "message": {"role": "user", "content": text}})
+        finished = self._checked = False
+        # The CLI replaces "@/some/file" in a question by what is in that file, even without any tools. A note, a title or a text read somewhere could
+        # say that, so no @ ever reaches it from here, nor a character that Unicode counts as
+        # the same one, in case a later version folds them. (Answers of our tools and the system prompt are not expanded; tried.)
+        await self._send({"type": "user", "message": {"role": "user", "content": re.sub("[@\ufe6b\uff20]", "(at)", text)}})
         self._pending = True
         self._turns += 1
         try:
@@ -173,6 +177,9 @@ class ClaudeSession:
                     if kind == "system" and event.get("subtype") == "init":
                         await self._check(event)
                     elif kind == "stream_event":
+                        if not self._checked:       # no word of a process that has not said which tools it has
+                            await self.close()
+                            raise ForbiddenTools("claude did not say which tools it has")
                         inner = event["event"]
                         block, delta = inner.get("content_block", {}), inner.get("delta", {})
                         if block.get("type") == "tool_use":
@@ -198,6 +205,7 @@ class ClaudeSession:
                 self._interrupt()
 
     async def _check(self, init: dict) -> None:
+        self._checked = isinstance(init.get("tools"), list) and isinstance(init.get("mcp_servers"), list)
         tools = set(init.get("tools", []))
         servers = {s.get("name") for s in init.get("mcp_servers", [])}
         if not tools <= OUR_TOOLS or not servers <= {SERVER}:

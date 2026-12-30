@@ -97,12 +97,12 @@ def remember(on: bool) -> None:
     MEMORY.write_text("1" if on else "0")
 
 
-async def ask(*arguments: str, timeout: float = 20) -> tuple[bool, str]:
-    """Run our program; whether it worked, and what it said."""
-    process = await asyncio.create_subprocess_exec(str(PROGRAM), *arguments, env=environment(), stdin=asyncio.subprocess.DEVNULL,
+async def ask(*arguments: str, timeout: float = 20, say: str | None = None) -> tuple[bool, str]:
+    """Run our program; whether it worked, and what it said. ``say`` goes to its input: for what must not stand in a command line."""
+    process = await asyncio.create_subprocess_exec(str(PROGRAM), *arguments, env=environment(), stdin=asyncio.subprocess.DEVNULL if say is None else asyncio.subprocess.PIPE,
                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
-        out, err = await asyncio.wait_for(process.communicate(), timeout)
+        out, err = await asyncio.wait_for(process.communicate(None if say is None else say.encode()), timeout)
     except TimeoutError:
         process.kill()
         await process.wait()
@@ -211,11 +211,12 @@ class Plugin:
             try:
                 latest = installable(json.loads(await fetch(f"https://api.github.com/repos/{REPOSITORY}/releases/latest")))
                 known = {"at": time.time(), "latest": latest}
-                LATEST.parent.mkdir(parents=True, exist_ok=True)
-                LATEST.write_text(json.dumps(known))
             except (OSError, ValueError, AttributeError) as exc:
                 decky.logger.error("update: %s", exc)
-                reached = False
+                known, reached = known | {"at": time.time()}, False         # not again before tomorrow either, unless the button is pressed
+            with suppress(OSError):
+                LATEST.parent.mkdir(parents=True, exist_ok=True)
+                LATEST.write_text(json.dumps(known))
         latest = known["latest"]
         return {"installed": installed, "reached": reached, "new": latest if latest and number(latest["version"]) > number(installed) else None}
 
@@ -232,6 +233,24 @@ class Plugin:
     async def tour(self) -> bool:
         """Let the running Deck-o-Tron show what it can do."""
         return (await ask("tour"))[0]
+
+    async def brain(self) -> dict:
+        """Which brain thinks: kind, address, model, place, the last one that was not Claude Code, and whether there is a key for it; never the key itself."""
+        worked, said = await ask("brain") if PROGRAM.is_file() else (False, "")
+        return json.loads(said) if worked else {"kind": "claude", "address": "", "model": "", "place": "Anthropic", "last": {"kind": "claude", "address": "", "model": "", "has_key": False}}
+
+    async def brain_models(self, wish: dict) -> dict:
+        """{"models": […]} of what the user has typed, or {"problem": key of a text}."""
+        worked, said = await ask("brain", "try", say=json.dumps(wish) + "\n")
+        return json.loads(said) if worked else {"problem": "brain_unreached"}
+
+    async def use_brain(self, wish: dict) -> dict:
+        """Keep it, and begin a new conversation if it is awake."""
+        worked, said = await ask("brain", "use", say=json.dumps(wish) + "\n")
+        told = json.loads(said) if worked else {"problem": "brain_unreached"}
+        if "problem" not in told and await self.state() in ("awake", "waking", "failed"):
+            await ask("start")
+        return told
 
     async def account(self) -> dict:
         """{"installed": …, "signed_in": …} for the Claude Code CLI."""
