@@ -76,6 +76,16 @@ New versions show up in the Deck-o-Tron menu with a button; Decky asks before it
 - While its menu is open, the plugin asks GitHub for a new version, at most once a day. GitHub sees your IP address, nothing else is sent.
 - Setup downloads from Hugging Face and PyPI, Claude Code comes from Anthropic. There is no server of ours and no telemetry of ours.
 
+## Disclaimer
+
+- **A hobby project, unofficial.** Not made, endorsed or supported by Anthropic, Valve or Pine Studio. Steam, Steam Deck, Claude, Escape Simulator and
+  all other names belong to their owners and are used only to say what this works with.
+- **An AI answers, and it can be wrong,** also about your game, your battery and the reason of an error. Read the question on the screen before you press Yes.
+- **At your own risk.** With your Yes it changes performance settings and launch options, and starts and closes games. What was not saved in a game is lost when it is
+  closed. There is no warranty, see the [MIT license](LICENSE).
+- **Your account, your limits.** It uses your own Claude account; Anthropic's terms and prices apply to you.
+- **Do not tell it secrets.** Notes are kept as plain text on the Deck, and what you say goes to Anthropic as text.
+
 ## Develop
 
 On a computer with `uv` and Chrome, where facts about the Deck come from canned data:
