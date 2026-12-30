@@ -193,7 +193,7 @@ An early version by one person, so far used on one Steam Deck (LCD, SteamOS 3.10
 can change. It can be wrong: it says so when it guesses, but not always. It needs the internet, unless the brain is at home. With every question roughly 5,000 tokens
 of instructions and tool descriptions go along (counted with one model), which matters if a provider bills you by use.
 
-Not tried so far: a Deck that is not mine, OpenAI as the brain, a Deck that never had Claude Code, a real low battery (the alert was tested with a pretended one), and
+Not tried so far: a Deck that is not mine, OpenAI as the brain, a Deck that never had Claude Code, and
 an update downloaded from GitHub (the update button was tried once, with a local file).
 
 ## Disclaimer
