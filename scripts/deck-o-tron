@@ -1,0 +1,28 @@
+#!/bin/sh
+# deck-o-tron start | stop | status | state | log | setup | run | describe | account | login | logout | install-claude | tour | notes | forget | set [position=top-left] [voice=big] …
+# Runs brain and body as transient services of the logged-in user: nothing is installed, a restart of the Deck ends them.
+# "state" prints one word: incomplete (setup is needed, also after SteamOS brought a new Python), off, waking, awake or failed.
+app=$(cd "$(dirname "$0")" && pwd)
+python=$(basename "$(readlink -f "$(command -v python3)")")
+path="$app/src"
+for package in "$app/runtime/python/cp3${python#python3.}"/*/; do path="$path:${package%/}"; done
+python() { cd "$app" && DECKOTRON_APP=1 PYTHONPATH="$path" exec python3 -m deckotron "$@"; }
+service() {
+  systemd-run --user --collect --quiet --unit="$1" --working-directory="$app" --setenv=PYTHONPATH="$path" --setenv=DECKOTRON_APP=1 \
+    -p Restart=on-failure -p RestartSec=2 -p StartLimitIntervalSec=60 -p StartLimitBurst=15 python3 -m "$2"
+}
+active() { systemctl --user is-active --quiet "$1"; }
+case "$1" in
+  start) "$0" stop; service deck-o-tron-brain deckotron && service deck-o-tron-body deckotron.deck.body && echo "started, hold the talk button" ;;
+  stop) systemctl --user stop deck-o-tron-body deck-o-tron-brain 2>/dev/null; systemctl --user reset-failed deck-o-tron-body deck-o-tron-brain 2>/dev/null; true ;;
+  status) systemctl --user --no-pager --lines=0 status deck-o-tron-brain deck-o-tron-body ;;
+  state)
+    if [ "$(cat "$app/runtime/ready" 2>/dev/null)" != "$python" ]; then echo incomplete
+    elif active deck-o-tron-brain && active deck-o-tron-body && ss -Hltn 'sport = :8770' | grep -q .; then echo awake
+    elif active deck-o-tron-brain && [ "$(systemctl --user show -P NRestarts deck-o-tron-brain)" -lt 3 ]; then echo waking
+    elif systemctl --user list-units --all --no-legend 'deck-o-tron-*' | grep -q .; then echo failed
+    else echo off; fi ;;
+  log) journalctl --user --no-pager -n 40 -u deck-o-tron-brain -u deck-o-tron-body ;;
+  set|setup|run|describe|account|login|logout|install-claude|tour|notes|forget) python "$@" ;;
+  *) sed -n 2,4p "$0"; exit 2 ;;
+esac

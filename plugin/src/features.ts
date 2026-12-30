@@ -1,0 +1,3 @@
+/** Signing in with a phone hands a one-time code to the Claude Code CLI. Whether a published plugin may do that is not settled with
+ *  Anthropic, so scripts/release.sh switches it off; the sign-in on the Deck itself never passes through us. */
+export const PHONE_SIGN_IN = false;

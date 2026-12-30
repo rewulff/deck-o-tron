@@ -1,0 +1,468 @@
+import { addEventListener, callable, definePlugin, removeEventListener, toaster } from "@decky/api";
+import {
+  ButtonItem, ConfirmModal, DialogBody, DialogButton, DialogHeader, DropdownItem, Field, Focusable, ModalRoot, Navigation, PanelSection, PanelSectionRow,
+  SliderField, TextField, ToggleField, showModal, staticClasses,
+} from "@decky/ui";
+import { QRCodeSVG } from "qrcode.react";
+import { useEffect, useRef, useState } from "react";
+import { PHONE_SIGN_IN } from "./features";
+import * as hands from "./hands";
+import { type Update, closeOldPage, install } from "./update";
+
+type State = "missing" | "incomplete" | "off" | "waking" | "awake" | "failed";
+type Texts = Record<string, string>;
+type About = {
+  ui: Texts;
+  settings: Record<string, string>;
+  locale?: string;
+  options: Record<string, { id: string; name: string }[]>;
+  sliders?: string[];
+};
+type Limit = { used: number; resets: number };
+type Account = { installed: boolean; signed_in: boolean; who?: string; plan?: string; limits?: Record<string, Limit> };
+type SetupEvent =
+  | { event: "part"; name: string; note: string; done: number; all: number }
+  | { event: "done" }
+  | { event: "failed"; text: string; reason: string };
+type LoginDone = { ok: boolean; text: string; wakes?: boolean };
+type LoginState = { running: boolean; links?: { deck: string; phone: string }; problem?: { text: string }; done?: LoginDone };
+
+const getState = callable<[], State>("state");
+const describe = callable<[], About | null>("describe");
+const turn = callable<[on: boolean], State>("switch");
+const change = callable<[name: string, value: string], About | null>("change");
+const getTexts = callable<[language: string], Texts>("texts");
+const setUp = callable<[language: string], void>("setup");
+const getProgress = callable<[], SetupEvent | null>("progress");
+const installClaude = callable<[], string>("install_claude");
+type Note = { id: number; text: string; game: string | null };
+const getNotes = callable<[], Note[]>("notes");
+const forget = callable<[which: string], Note[]>("forget");
+const getUpdate = callable<[now: boolean], Update>("update");
+const startTour = callable<[], boolean>("tour");
+const getAccount = callable<[], Account>("account");
+const loginStart = callable<[], void>("login_start");
+const loginState = callable<[], LoginState>("login_state");
+const loginCode = callable<[code: string], void>("login_code");
+const logout = callable<[], boolean>("logout");
+const loginStop = callable<[], void>("login_stop");
+const handsDone = callable<[id: number, result: object | null, error: string], void>("hands_done");
+
+/** Work from the brain that only Steam's own interface can do. It arrives even while the menu is closed. */
+async function work(id: number, action: string, values: any) {
+  try {
+    const actions: Record<string, () => Promise<object>> = {
+      read: hands.read,
+      apply: () => hands.apply(values),
+      start: () => hands.start(String(values.game_id)),
+      stop: () => hands.stop(String(values.game)),
+      launch_options: () => hands.launchOptions(values.appid, values.wanted, values.expected),
+      open: () => hands.open(String(values.page)),
+    };
+    if (!actions[action]) throw new Error(`unknown action ${action}`);
+    await handsDone(id, await actions[action](), "");
+  } catch (error) {
+    console.error("Deck-o-Tron", error);
+    await handsDone(id, null, String((error as Error)?.message ?? error));
+  }
+}
+
+/** Anthropic's sign-in through the Claude Code CLI: in the Steam browser without a code, or with a phone and a code. */
+function Login({ ui, closeModal, onDone }: { ui: Texts; closeModal?: () => void; onDone: () => void }) {
+  const [links, setLinks] = useState<{ deck: string; phone: string }>();
+  const [problem, setProblem] = useState("");
+  const [result, setResult] = useState<{ ok: boolean; text: string }>();
+  const [code, setCode] = useState("");
+  const [round, setRound] = useState(0);
+
+  useEffect(() => {
+    let open = true;
+    const look = async () => {
+      const now = await loginState();
+      if (!open) return;
+      if (now.links) setLinks(now.links);
+      setProblem(now.problem?.text ?? "");
+      if (now.done || !now.running) {        // not running and no word: the plugin was updated meanwhile
+        setResult(now.done ?? { ok: false, text: "" });
+        if (now.done?.ok) onDone();
+      } else setTimeout(look, 500);
+    };
+    setLinks(undefined); setProblem(""); setResult(undefined); setCode("");
+    loginStart().then(look, (error) => open && setResult({ ok: false, text: String(error) }));
+    return () => { open = false; };
+  }, [round]);
+
+  const close = () => { loginStop(); closeModal?.(); };
+  // The window would lie over the browser, and closing it by hand ends the sign-in. So it goes by itself, and the CLI goes on waiting.
+  const toBrowser = (link: string) => { closeModal?.(); Navigation.CloseSideMenus(); Navigation.NavigateToExternalWeb(link); };
+  return (
+    <ModalRoot onCancel={close} onEscKeypress={close}>
+      <DialogHeader>{ui.login_title}</DialogHeader>
+      <DialogBody>
+        {result ? (
+          <>
+            <Field label={result.ok ? ui.login_done : ui.login_failed} description={result.ok ? undefined : result.text} />
+            {!result.ok && <DialogButton onClick={() => setRound(round + 1)}>{ui.login_retry}</DialogButton>}
+          </>
+        ) : !links ? (
+          <Field label={ui.login_wait} />
+        ) : !links.deck && !PHONE_SIGN_IN ? (
+          <Field label={ui.login_failed} />
+        ) : (
+          <Focusable style={{ display: "flex", gap: "28px" }}>
+            {links.deck && (
+              <Focusable style={{ flex: 1 }}>
+                <DialogButton onClick={() => toBrowser(links.deck)}>{ui.login_deck}</DialogButton>
+                <p>{ui.login_deck_hint}</p>
+              </Focusable>
+            )}
+            {PHONE_SIGN_IN && <Focusable style={{ flex: 1.3 }}>
+              <div style={{ display: "flex", gap: "14px" }}>
+                <div style={{ background: "#fff", padding: "10px", lineHeight: 0, borderRadius: "4px", alignSelf: "flex-start" }}>
+                  <QRCodeSVG value={links.phone} size={150} level="M" />
+                </div>
+                <div><b>{ui.login_phone}</b><p>{ui.login_phone_hint}</p></div>
+              </div>
+              <TextField label={ui.login_code} value={code} description={problem} onChange={(e) => setCode(e.target.value)} />
+              <DialogButton disabled={!code.trim()} onClick={() => { setProblem(""); loginCode(code); }}>{ui.login_send}</DialogButton>
+            </Focusable>}
+          </Focusable>
+        )}
+        <p style={{ opacity: 0.6, fontSize: "12px" }}>{ui.login_privacy}</p>
+        <DialogButton onClick={close}>{ui.close}</DialogButton>
+      </DialogBody>
+    </ModalRoot>
+  );
+}
+
+/** A time today, or weekday and time. */
+function when(seconds: number, locale?: string): string {
+  const time = new Date(seconds * 1000);
+  const today = time.toDateString() === new Date().toDateString();
+  return time.toLocaleString(locale, { ...(today ? {} : { weekday: "short" }), hour: "2-digit", minute: "2-digit" });
+}
+
+/** A bar over the full width of the menu. Steam's own bar stands beside its label and is too wide for it. */
+function Bar({ share, text, warn = false }: { share: number; text: string; warn?: boolean }) {
+  return (
+    <div>
+      <div style={{ height: "6px", margin: "4px 0 6px", borderRadius: "3px", overflow: "hidden", background: "rgba(255, 255, 255, 0.15)" }}>
+        <div style={{ height: "100%", width: `${Math.min(100, 100 * share)}%`, background: warn ? "#ff8a3d" : "#1a9fff" }} />
+      </div>
+      {text}
+    </div>
+  );
+}
+
+function Used({ limit, text, locale }: { limit: Limit; text: string; locale?: string }) {
+  const said = text.replace("{used}", String(Math.round(limit.used * 100))).replace("{time}", when(limit.resets, locale));
+  return <Bar share={limit.used} text={said} warn={limit.used >= 0.8} />;
+}
+
+/** The first thing a new user sees: what will be loaded, one button, and how far it is. */
+function Setup({ fresh }: { fresh: boolean }) {
+  const [ui, setUi] = useState<Texts>();
+  const [language, setLanguage] = useState("");
+  const [event, setEvent] = useState<SetupEvent | null>(null);
+  const running = event?.event === "part";
+
+  useEffect(() => {
+    hands.language().then((l) => { setLanguage(l); getTexts(l).then(setUi); });
+    const look = () => { getProgress().then((e) => e && setEvent(e)); };
+    look();
+    const timer = setInterval(look, 1000);        // asked for, because the page of a replaced plugin gets no events
+    return () => clearInterval(timer);
+  }, []);
+
+  if (!ui) return <PanelSection />;
+  const problem = event?.event === "failed" ? ui[`setup_${event.reason}`] ?? `${ui.setup_failed} ${event.text}` : "";
+  return (
+    <PanelSection>
+      {fresh && <PanelSectionRow><Field description={ui.setup_welcome} focusable /></PanelSectionRow>}
+      {running ? (
+        <PanelSectionRow>
+          <Field label={ui.setup_running} focusable description={
+            <Bar share={event.all ? event.done / event.all : 0} text={`${Math.round(event.done / 1e6)} / ${Math.round(event.all / 1e6)} MB. ${ui.setup_close}`} />
+          } />
+        </PanelSectionRow>
+      ) : (
+        <>
+          <PanelSectionRow><Field description={problem || ui.setup_what} focusable /></PanelSectionRow>
+          <PanelSectionRow>
+            <ButtonItem layout="below" onClick={() => { setEvent({ event: "part", name: "", note: "", done: 0, all: 0 }); setUp(language); }}>
+              {fresh && !problem ? ui.setup : ui.setup_again}
+            </ButtonItem>
+          </PanelSectionRow>
+          <PanelSectionRow><Field description={ui.plugin_privacy} focusable /></PanelSectionRow>
+        </>
+      )}
+    </PanelSection>
+  );
+}
+
+/** One note. The first press asks, the second deletes; without a second one it is as before. */
+function OneNote({ note, sure, remove }: { note: Note; sure: string; remove: () => void }) {
+  const [asked, setAsked] = useState(false);
+  useEffect(() => {
+    if (!asked) return;
+    const timer = setTimeout(() => setAsked(false), 3000);
+    return () => clearTimeout(timer);
+  }, [asked]);
+  return (
+    <Focusable style={{ display: "flex", alignItems: "center", gap: "8px", padding: "4px 0" }}>
+      <div style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{note.text}</div>
+      <DialogButton style={{ width: asked ? "72px" : "40px", minWidth: 0, padding: "8px 0", flexShrink: 0 }}
+                    onClick={() => (asked ? remove() : setAsked(true))}>{asked ? sure : "✕"}</DialogButton>
+    </Focusable>
+  );
+}
+
+/** What the user has asked it to remember: about them first, then game by game. */
+function Memory({ ui }: { ui: Texts }) {
+  const [notes, setNotes] = useState<Note[]>();
+  useEffect(() => { getNotes().then(setNotes); }, []);
+  if (!notes || !ui.memory) return null;
+  const about = [...new Set(notes.map((n) => n.game))].sort((a, b) => (a === null ? -1 : b === null ? 1 : a.localeCompare(b)));
+  return (
+    <PanelSection title={ui.memory}>
+      {!notes.length && <PanelSectionRow><Field description={ui.memory_empty} focusable /></PanelSectionRow>}
+      {about.map((game) => (
+        <PanelSectionRow key={game ?? ""}>
+          <div style={{ opacity: 0.6, fontSize: "12px", marginTop: "8px" }}>{game ?? ui.memory_user}</div>
+          {notes.filter((n) => n.game === game).map((note) => (
+            <OneNote key={note.id} note={note} sure={ui.memory_sure} remove={() => forget(String(note.id)).then(setNotes)} />
+          ))}
+        </PanelSectionRow>
+      ))}
+      {notes.length > 1 && (
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={() => showModal(
+            <ConfirmModal strTitle={ui.memory_all} strDescription={ui.memory_all_what} strOKButtonText={ui.memory_all} strCancelButtonText={ui.close}
+                          onOK={() => { forget("all").then(setNotes); }} />)}>{ui.memory_all}</ButtonItem>
+        </PanelSectionRow>
+      )}
+    </PanelSection>
+  );
+}
+
+/** Which version runs, whether there is a newer one, and the button for either. */
+function Version({ ui, update, check }: { ui: Texts; update: Update; check: () => Promise<void> }) {
+  const [asking, setAsking] = useState(false);
+  const [asked, setAsked] = useState(false);
+  const said = !asked || asking ? "" : update.reached ? ui.update_none : ui.update_unreached;
+  return (
+    <PanelSection title={ui.update}>
+      <PanelSectionRow>
+        <Field label={`Version ${update.installed}`} focusable
+               description={update.new ? ui.update_new?.replace("{version}", update.new.version) : said || undefined} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ButtonItem layout="below" disabled={asking} onClick={async () => {
+          if (update.new) return install(update.new);
+          setAsking(true);
+          await check();
+          setAsked(true);
+          setAsking(false);
+        }}>{update.new ? ui.update_install : ui.update_check}</ButtonItem>
+      </PanelSectionRow>
+    </PanelSection>
+  );
+}
+
+/** One setting: a slider for numbers, a list for everything else. */
+function Setting({ name, about, set }: { name: string; about: About; set: (value: string) => void }) {
+  const options = about.options[name];
+  const label = about.ui[`setting_${name}`];
+  const [value, setValue] = useState(about.settings[name]);
+  const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => setValue(about.settings[name]), [about.settings[name]]);
+
+  if (about.sliders?.includes(name)) {
+    const numbers = options.map((o) => Number(o.id));
+    return (
+      <SliderField
+        label={label}
+        value={Number(value)}
+        min={numbers[0]}
+        max={numbers[numbers.length - 1]}
+        step={numbers[1] - numbers[0]}
+        valueSuffix=" %"
+        showValue
+        onChange={(n) => {                 // tell the program only where the slider comes to rest
+          setValue(String(n));
+          clearTimeout(waiting.current);
+          waiting.current = setTimeout(() => set(String(n)), 400);
+        }}
+      />
+    );
+  }
+  return (
+    <DropdownItem
+      label={label}
+      rgOptions={options.map((o) => ({ data: o.id, label: o.name }))}
+      selectedOption={value}
+      onChange={(o) => set(o.data)}
+    />
+  );
+}
+
+function Content() {
+  const [state, setState] = useState<State>();
+  const [about, setAbout] = useState<About | null>(null);
+  const [account, setAccount] = useState<Account>();
+  const [busy, setBusy] = useState(false);
+  const [claude, setClaude] = useState("");      // "running", or why the installation failed
+  const [update, setUpdate] = useState<Update>();
+  const switching = useRef(false);        // an answer from before the switch must not undo it on screen
+
+  const refreshAccount = () => { getAccount().then(setAccount); };
+  const checkUpdate = (now: boolean) => getUpdate(now).then(setUpdate);
+  useEffect(() => {
+    let open = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const look = async () => {
+      const now = await getState();
+      if (!open) return;
+      if (!switching.current) setState(now);
+      timer = setTimeout(look, 1000);
+    };
+    look();
+    return () => { open = false; clearTimeout(timer); };
+  }, []);
+
+  const complete = state !== undefined && state !== "missing" && state !== "incomplete";
+  useEffect(() => { if (complete) { describe().then(setAbout); refreshAccount(); checkUpdate(false); } }, [complete]);       // right after setup
+  if (state && !complete) return <Setup fresh={state === "missing"} />;
+  if (!state || !about) return <PanelSection />;
+
+  const { ui, settings, options } = about;
+  const on = state === "awake" || state === "waking";
+  const signedOut = account !== undefined && !account.signed_in;
+  const version = update && <Version ui={ui} update={update} check={() => checkUpdate(true)} />;
+  return (
+    <>
+      {update?.new && version /* a new version stands first, else this is the last thing in the menu */}
+      <PanelSection>
+        <PanelSectionRow>
+          <ToggleField
+            label={ui[`plugin_${state}`]}
+            description={state === "awake" ? ui.plugin_talk.replace("{button}", settings.button) : signedOut ? ui.plugin_first : undefined}
+            checked={on}
+            disabled={busy || (signedOut && !on)}
+            onChange={async (wanted) => {
+              switching.current = true;
+              setBusy(true);
+              setState(wanted ? "waking" : "off");
+              setState(await turn(wanted));
+              switching.current = false;
+              setBusy(false);
+            }}
+          />
+        </PanelSectionRow>
+        {state === "awake" && (
+          <PanelSectionRow>
+            <ButtonItem layout="below" onClick={async () => { 
+              if (await startTour()) Navigation.CloseSideMenus();
+              else toaster.toast({ title: "Deck-o-Tron", body: ui.tour_failed });
+            }}>{ui.tour}</ButtonItem>
+          </PanelSectionRow>
+        )}
+      </PanelSection>
+      <PanelSection title={ui.plugin_settings}>
+        {/* whatever the program offers, so that new settings need no new plugin */}
+        {Object.keys(options).map((name) => (
+          <PanelSectionRow key={name}>
+            <Setting name={name} about={about} set={async (value) => setAbout((await change(name, value)) ?? about)} />
+          </PanelSectionRow>
+        ))}
+      </PanelSection>
+      <Memory ui={ui} />
+      {account && (
+        <PanelSection title={ui.account}>
+          <PanelSectionRow>
+            <Field
+              label={!account.installed ? ui.account_missing : account.signed_in ? ui.account_in : ui.account_out}
+              description={account.signed_in ? [account.who, account.plan].filter(Boolean).join(" · ") : undefined}
+              focusable
+            />
+          </PanelSectionRow>
+          {/* as of the last answer; nothing is asked for this */}
+          {account.signed_in && Object.entries(account.limits ?? {}).map(([name, limit]) => (
+            <PanelSectionRow key={name}>
+              <Field label={ui[`limit_${name}`]} description={<Used limit={limit} text={ui.limit_used} locale={about.locale} />} focusable />
+            </PanelSectionRow>
+          ))}
+          {!account.installed && (
+            <>
+              <PanelSectionRow><Field description={claude && claude !== "running" ? `${ui.setup_failed} ${claude}` : ui.claude_what} focusable /></PanelSectionRow>
+              <PanelSectionRow>
+                <ButtonItem layout="below" disabled={claude === "running"} onClick={async () => {
+                  setClaude("running");
+                  setClaude(await installClaude());
+                  refreshAccount();
+                }}>{claude === "running" ? ui.claude_running : ui.claude_install}</ButtonItem>
+              </PanelSectionRow>
+            </>
+          )}
+          {account.installed && (
+            <PanelSectionRow>
+              <ButtonItem layout="below" onClick={() => showModal(<Login ui={ui} onDone={refreshAccount} />)}>
+                {account.signed_in ? ui.login_again : ui.login}
+              </ButtonItem>
+            </PanelSectionRow>
+          )}
+          {account.signed_in && (
+            <PanelSectionRow>
+              <ButtonItem layout="below" onClick={() => showModal(
+                <ConfirmModal strTitle={ui.logout} strDescription={ui.logout_what} strOKButtonText={ui.logout} strCancelButtonText={ui.close} onOK={async () => {
+                  if (!(await logout())) toaster.toast({ title: "Deck-o-Tron", body: ui.logout_failed });
+                  refreshAccount();
+                }} />)}>{ui.logout}</ButtonItem>
+            </PanelSectionRow>
+          )}
+          <PanelSectionRow>
+            <Field description={ui.plugin_privacy} focusable />
+          </PanelSectionRow>
+        </PanelSection>
+      )}
+      {!update?.new && version}
+    </>
+  );
+}
+
+const Eyes = () => (
+  <svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor">
+    <rect x="3" y="5" width="7" height="14" rx="2" />
+    <rect x="14" y="5" width="7" height="14" rx="2" />
+  </svg>
+);
+
+export default definePlugin(() => {
+  // The sign-in window may be closed while the Steam browser is in front, so the result is announced here as well.
+  const listener = addEventListener<[LoginDone]>("login", async (e) => {
+    const ui = (await describe())?.ui;
+    if (ui) toaster.toast({ title: ui.login_title, body: !e.ok ? ui.login_failed : e.wakes ? ui.login_done_wakes : ui.login_done_next, onClick: () => Navigation.OpenQuickAccessMenu() });
+  });
+  // The menu may be closed during a download of 1 GB. An update without a download says nothing.
+  let loading = false;
+  const setup = addEventListener<[SetupEvent]>("setup", async (e) => {
+    if (e.event === "part") { loading = true; return; }
+    if (!loading) return;
+    loading = false;
+    const ui = await getTexts(await hands.language());
+    toaster.toast({ title: "Deck-o-Tron", body: e.event === "done" ? ui.setup_done : ui.setup_stopped, onClick: () => Navigation.OpenQuickAccessMenu() });
+  });
+  const worker = addEventListener<[id: number, action: string, values: any]>("hands", work);
+  return {
+    name: "Deck-o-Tron",
+    titleView: <div className={staticClasses.Title}>Deck-o-Tron</div>,
+    content: <Content />,
+    icon: <Eyes />,
+    onDismount: () => {
+      removeEventListener("login", listener);
+      removeEventListener("setup", setup);
+      removeEventListener("hands", worker);
+      closeOldPage();
+    },
+  };
+});

@@ -1,0 +1,9 @@
+{
+  "drives": [{"drive": "internal storage", "free_gb": 11, "total_gb": 240}, {"drive": "SD card", "free_gb": 107, "total_gb": 503}],
+  "biggest_games": [{"name": "Baldur's Gate 3", "gb": 143.2, "drive": "internal storage", "last_played": "2026-11"},
+                    {"name": "Portal 2", "gb": 14.9, "drive": "internal storage", "last_played": "2024-02"},
+                    {"name": "Hades", "gb": 14.1, "drive": "SD card", "last_played": "2026-12"}],
+  "not_played_for_a_year": {"games": 3, "gb": 27, "biggest": [{"name": "Portal 2", "gb": 14.9, "drive": "internal storage", "last_played": "2024-02"},
+                    {"name": "Outer Wilds", "gb": 8.3, "drive": "internal storage", "last_played": "unknown"},
+                    {"name": "Celeste", "gb": 3.4, "drive": "SD card", "last_played": "2025-01"}]}
+}

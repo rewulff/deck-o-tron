@@ -1,0 +1,85 @@
+html,body{height:100%}
+body{margin:0;display:grid;place-items:center;background:#060507;overflow:hidden}
+
+/* One Deck screen, 1280×800. Sizes are in cqw so it looks the same at every window size. */
+.deck{--ink:oklch(0.15 0.012 40);--eye:oklch(0.68 0.2 36);--eyelow:oklch(0.52 0.17 33);--txt:oklch(0.95 0.012 60);--dim:oklch(0.74 0.02 50);--line:oklch(0.32 0.03 40);
+  position:relative;container-type:inline-size;aspect-ratio:1280/800;width:min(100vw,160vh);overflow:hidden;background:#0b0a0d;color:var(--txt);font:14px/1.5 ui-monospace,Menlo,monospace}
+.deck canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
+
+.deck[data-color=amber]{--eye:rgb(255 176 33);--eyelow:rgb(184 117 18)}
+.deck[data-color=green]{--eye:rgb(79 217 107);--eyelow:rgb(41 143 66)}
+.deck[data-color=blue]{--eye:rgb(77 194 255);--eyelow:rgb(33 128 184)}
+.deck[data-color=violet]{--eye:rgb(181 122 255);--eyelow:rgb(120 69 189)}
+.deck[data-color=pink]{--eye:rgb(255 112 173);--eyelow:rgb(184 61 115)}
+
+/* --w and --h: size of the face, --side and --edge: distance to the screen's border. Column and row come from the settings. */
+.face{--w:13cqw;--h:7cqw;--side:4.5cqw;--edge:4.2cqw;position:absolute;width:var(--w);height:var(--h);left:calc(100cqw - var(--side) - var(--w));top:var(--edge);transition:left .45s cubic-bezier(.3,1.3,.5,1),top .45s cubic-bezier(.3,1.3,.5,1),width .3s,height .3s,opacity .3s}
+.eye{position:absolute;top:50%;width:33%;height:88%;border-radius:22%;transform:translateY(-50%) scaleY(var(--talk,1));transition:height .18s,width .18s,border-radius .18s,left .25s,right .25s,filter .3s;
+  background:repeating-linear-gradient(0deg,rgb(0 0 0/.16) 0 1px,transparent 1px 3px),linear-gradient(var(--eye) 0 58%,var(--eyelow) 58%);box-shadow:0 0 0 .32cqw rgb(8 6 8/.55)}
+.eye.l{left:8%}.eye.r{right:8%}
+.blink .eye{height:9%!important}
+
+[data-col=left] .face{left:var(--side)}
+[data-col=center] .face{left:calc(50cqw - var(--w)/2)}
+[data-row=middle] .face{top:calc(23.75cqw - var(--h)/2)}
+[data-row=bottom] .face{top:calc(62.5cqw - var(--edge) - var(--h))}
+[data-state=away] .face{opacity:0}
+[data-state=idle] .face,[data-state=offline] .face{--w:7cqw;--h:3.8cqw;--edge:2.6cqw;--side:3cqw;opacity:.82}
+[data-state=idle] .eye{height:34%}
+[data-state=offline] .eye{height:14%;filter:grayscale(1) brightness(.7)}
+[data-state=listening] .eye{height:100%;width:36%}
+[data-state=asking] .eye.l{height:100%}[data-state=asking] .eye.r{height:62%}
+[data-state=thinking] .eye{height:46%}
+[data-state=thinking] .eye.l{left:19%}[data-state=thinking] .eye.r{right:-3%}
+/* Lids as in deck/face.py, written for the left eye; the right one is mirrored. Fire and tears exist only on the Deck. */
+.eye.r{scale:-1 1}
+[data-state=answer][data-mood=amused] .eye{height:80%;clip-path:polygon(-9% 10%,109% 10%,109% 58%,-9% 70%)}
+[data-state=answer][data-mood=doubtful] .eye.r{height:80%;clip-path:polygon(-9% 50%,109% 38%,109% 109%,-9% 109%)}
+[data-state=answer][data-mood=smug] .eye{height:92%;clip-path:polygon(-9% 4%,109% 50%,109% 109%,-9% 109%)}
+[data-state=answer][data-mood=annoyed] .eye{height:80%;clip-path:polygon(-9% 52%,109% 52%,109% 109%,-9% 109%)}
+[data-state=answer][data-mood=kind] .eye{height:84%;clip-path:polygon(-9% 46%,109% 4%,109% 109%,-9% 109%)}
+[data-state=answer][data-mood=crying] .eye{height:74%;clip-path:polygon(-9% 50%,109% 0,109% 109%,-9% 109%)}
+[data-state=answer][data-mood=delighted] .eye{height:66%;width:38%;border-radius:50% 50% 0 0;-webkit-mask:radial-gradient(ellipse 25% 57% at 50% 100%,transparent 98%,#000);mask:radial-gradient(ellipse 25% 57% at 50% 100%,transparent 98%,#000)}
+[data-state=answer][data-mood=alarmed] .eye{height:104%;width:28%}
+
+.bub{position:absolute;top:13.4cqw;right:4.5cqw;width:max-content;max-width:43cqw;box-sizing:border-box;padding:1.9cqw 2.2cqw;border-radius:1.1cqw;background:color-mix(in oklch,var(--ink) 90%,transparent);border:1px solid var(--line);font-size:max(11px,2.05cqw);line-height:1.45;opacity:0;transform:translateY(-.8cqw);transition:opacity .2s,transform .2s,right .3s,width .3s;pointer-events:none}
+.bub::before{content:"";position:absolute;top:-.85cqw;right:5.4cqw;width:1.5cqw;height:1.5cqw;background:var(--ink);border:1px solid var(--line);border-right:0;border-bottom:0;transform:rotate(45deg)}
+[data-col=left] .bub{right:auto;left:4.5cqw}[data-col=left] .bub::before{right:auto;left:5.4cqw}
+[data-col=center] .bub{right:auto;left:50cqw;translate:-50%}[data-col=center] .bub::before{right:calc(50% - .75cqw)}
+[data-row=middle] .bub{top:28.25cqw}
+[data-row=bottom] .bub{top:auto;bottom:13.4cqw}[data-row=bottom] .bub::before{top:auto;bottom:-.85cqw;transform:rotate(225deg)}
+.on .bub{opacity:1;transform:none}
+.bub p{margin:0;text-wrap:pretty;overflow-wrap:anywhere}
+.bub .heard{color:var(--dim);font-size:.86em}
+.bub .heard:not(:empty)+p:not(:empty){margin-top:.5em}
+.bub p:empty{display:none}
+.answers{display:flex;gap:2.2cqw;margin-top:1.3cqw}
+.answers:empty{display:none}
+.answers button{pointer-events:auto;display:flex;align-items:center;gap:.8cqw;font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+.answers b{display:grid;place-items:center;padding:0 .9cqw;height:2.7cqw;border-radius:.6cqw;border:1px solid var(--dim);font-size:.86em}
+.bars{display:inline-flex;gap:.35cqw;align-items:center;height:1.9cqw;vertical-align:-.3cqw}
+.bars i{width:.45cqw;height:calc(12% + 88%*var(--v,0));background:var(--eye);transition:height .06s}
+
+.side{position:absolute;inset:0 0 0 auto;width:36cqw;box-sizing:border-box;padding:12.4cqw 2.2cqw 2cqw;background:var(--ink);border-left:1px solid var(--line);transform:translateX(102%);transition:transform .3s cubic-bezier(.2,.8,.2,1);font-size:max(10.5px,1.72cqw);line-height:1.42;display:flex;flex-direction:column;gap:1.2cqw}
+.side h1{position:absolute;top:4.4cqw;right:2.2cqw;margin:0;color:var(--dim);font:inherit}
+.log{flex:1;overflow-y:auto;overflow-wrap:anywhere}
+.log .q{color:var(--dim);margin:0 0 .3em}.log .q::before{content:"> ";color:var(--eye)}
+.log .a{margin:0 0 1.1em}
+.log pre{display:none;margin:-.6em 0 1.2em;white-space:pre-wrap;color:var(--dim);font:inherit;font-size:.82em}
+.log.full pre{display:block}
+.settings{display:grid;gap:.7cqw;border-top:1px solid var(--line);padding-top:1.2cqw}
+.settings label{display:flex;justify-content:space-between;align-items:center;gap:1cqw}
+.settings select{font:inherit;color:var(--txt);background:oklch(0.27 0.045 38);border:1px solid var(--line);border-radius:.6cqw;padding:.4cqw .8cqw;width:54%}
+.side>label{border-top:1px solid var(--line);padding-top:1.2cqw;cursor:pointer}
+.side input{accent-color:var(--eye)}
+.panel .side{transform:none}
+.deck.panel .face{opacity:1;--w:12cqw;--h:6.4cqw;top:3cqw;left:66.2cqw}
+.deck.panel .bub{left:auto;right:38cqw;translate:none}
+.deck.panel[data-state=answer]:not(.hint) .bub{opacity:0}     /* the panel already shows it */
+
+.keys{position:absolute;left:2.4cqw;bottom:2cqw;display:flex;gap:2cqw;align-items:center;padding:.7cqw 1.2cqw;border-radius:.8cqw;background:color-mix(in oklch,var(--ink) 80%,transparent);font-size:max(10.5px,1.5cqw);color:var(--dim)}
+[data-row=bottom] .keys{bottom:auto;top:2cqw}    /* make room for the eyes */
+.keys button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:.6cqw;padding:.3cqw .9cqw;cursor:pointer}
+.keys button:hover{color:var(--txt)}
+:focus-visible{outline:2px solid var(--eye);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

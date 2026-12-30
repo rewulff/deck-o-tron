@@ -1,0 +1,11 @@
+{
+  "game": "Outer Wilds", "steam_game": true, "files": "complete", "free_gb_on_its_drive": 11,
+  "compatibility": {"tool": "proton_experimental", "chosen_by_user": true}, "launch_options": "~/lsfg %command%",
+  "last_starts": [{"minutes_ago": 1400, "ran": "78 min"}, {"minutes_ago": 9, "ran": "6 s"}, {"minutes_ago": 4, "ran": "5 s"}],
+  "last_start_ended_within_a_minute": true,
+  "log_of_the_last_start": ["lsfg-vk: An error occurred while trying to extract the shaders, exiting:", "- Shader not found: p_delta[9] (FP16).", "- Is Lossless Scaling up to date?"],
+  "cause_found_in_the_log": "the frame generation add-on lsfg-vk ended the game itself, because it does not fit the installed version of Lossless Scaling. The files of the game and Proton are not the reason. Simplest: leave the add-on out. To keep frame generation, all of this is needed: choose the branch lsfg-vk of Lossless Scaling in Steam, install LSFG-VK 0.15.0 or newer from its GitHub page (the Decky store may only have an old one, and installing that again does not help), then switch every game on again in the plugin",
+  "last_good_start": "2026-12-28 22:16", "updated_since_then": [{"name": "Lossless Scaling", "updated": "2026-12-29 16:52"}],
+  "protondb": {"tier": "platinum", "recently": "gold", "reports": 412}, "valve_deck_test": {"result": "verified: works well"},
+  "try_next": [{"tool": "launch_options", "action": "try_without", "why": "it is started with the add-on '~/lsfg %command%'; one start without it proves it"}]
+}

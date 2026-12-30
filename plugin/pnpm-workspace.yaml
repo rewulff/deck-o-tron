@@ -1,0 +1,2 @@
+# Supply-chain rule: only releases that are at least 7 days old.
+minimumReleaseAge: 10080

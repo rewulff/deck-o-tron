@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Deck-o-Tron</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="deck" id="deck" data-state="offline" data-row="top" data-col="right">
+  <canvas id="game" width="256" height="160" aria-hidden="true"></canvas>
+  <aside class="side" id="side" inert>
+    <h1 id="history-title"></h1>
+    <div class="log" id="log" tabindex="0"></div>
+    <div class="settings" id="settings"></div>
+    <label><input type="checkbox" id="raw"> <span id="raw-label"></span></label>
+  </aside>
+  <div class="bub" id="bub" role="status">
+    <p class="heard" id="heard"></p>
+    <p id="text"></p>
+    <div class="answers" id="keys-row"></div>
+  </div>
+  <div class="face" id="face" aria-hidden="true"><div class="eye l"></div><div class="eye r"></div></div>
+  <div class="keys" id="keys"><span id="key-hint"></span><button type="button" id="panel" aria-expanded="false" aria-controls="side"></button></div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

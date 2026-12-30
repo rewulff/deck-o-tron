@@ -1,0 +1,23 @@
+{
+  "name": "deck-o-tron",
+  "version": "0.7.4",
+  "description": "Decky plugin that switches Deck-o-Tron on and off and changes its settings",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "build": "rollup -c",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@decky/api": "^1.1.3",
+    "qrcode.react": "^4.2.0"
+  },
+  "devDependencies": {
+    "@decky/rollup": "^1.0.2",
+    "@decky/ui": "^5.0.4",
+    "@types/react": "^19.1.1",
+    "rollup": "^4.53.3",
+    "typescript": "^5.6.2"
+  }
+}

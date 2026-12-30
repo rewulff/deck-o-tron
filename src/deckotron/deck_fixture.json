@@ -1,0 +1,11 @@
+{
+  "source": "fixture",
+  "battery": {"percent": 58, "charging": false, "remaining": "1 h 40 min", "draw_watts": 14.5},
+  "temperature_celsius": 74,
+  "display": {"refresh_hz": 60, "brightness_percent": 45},
+  "estimate": {"remaining_at_40_hz": "2 h 5 min"},
+  "storage_free_gb": 21,
+  "running_game": {"name": "Hades", "session": "52 min"},
+  "installed_games": ["Hades", "Hollow Knight", "Stardew Valley", "Escape Simulator", "Portal 2", "Baldur's Gate 3",
+                      "Slay the Spire", "Outer Wilds", "Celeste", "Dave the Diver"]
+}
