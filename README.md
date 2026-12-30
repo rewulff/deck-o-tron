@@ -96,8 +96,12 @@ folder `~/.local/share/deck-o-tron`: it holds the downloads, but also your notes
 Deck-o-Tron hears, speaks and draws its eyes on the Deck. What to answer is decided by a language model somewhere else, and you choose which one. Persona, tools,
 notes and menu are the same for all three.
 
-**Claude Code** thinks unless you choose otherwise. Deck-o-Tron starts Anthropic's own program on the Deck, signed in by you, and asks it with a small, fast Claude
-model. Every question uses a little of the limits of your Claude account; the menu shows how much is used.
+**Claude Code** thinks unless you choose otherwise. Deck-o-Tron starts Anthropic's own program on the Deck, signed in by you, and asks it with Claude Haiku, a small
+and fast model. If that one is retired, another Claude model steps in.
+
+The token use is marginal: over 112 questions we counted, an answer took about 170 tokens, plus some 8,500 read, nearly all of them from the cache. Unless, that is, you
+use Deck-o-Tron to write your memoirs, which I would strongly advise against, given its megalomaniac personality. The menu shows how much of your account's limits is
+used.
 
 **OpenAI** and **an address of your own** are reached directly, through a small harness of our own, without Claude Code. In the menu under **Brain**:
 
