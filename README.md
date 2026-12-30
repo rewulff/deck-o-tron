@@ -194,7 +194,7 @@ An early version by one person, so far used on one Steam Deck (LCD, SteamOS 3.10
 can change. It can be wrong: it says so when it guesses, but not always. It needs the internet, unless the brain is at home. With every question roughly 5,000 tokens
 of instructions and tool descriptions go along (counted with one model), which matters if a provider bills you by use.
 
-Not tried so far: the repair of a hanging game from start to end (seeing the hang and closing the game worked), a Deck that is not mine, OpenAI as the brain, a Deck that never had Claude Code, and
+Not tried so far: a game that hangs for another reason than the one it knows, a Deck that is not mine, OpenAI as the brain, a Deck that never had Claude Code, and
 an update downloaded from GitHub (the update button was tried once, with a local file).
 
 ## Disclaimer
