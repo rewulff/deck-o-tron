@@ -98,7 +98,7 @@ _PLACE = re.compile(r"^(\W*\w+,? ){0,3}(geh|rück\w*|rutsch\w*|spring|hüpf|wand
                     + _WHERE, re.I)
 _CORNER = re.compile(r"\b" + _WHERE, re.I)
 # And whatever way the wish was put: it may not say that it sits somewhere now, or has moved, unless it has done that in this answer.
-_ME = r"(ich (bin|sitze|stehe|hocke|throne|residiere|wohne)|(bin|sitze|stehe|hocke|throne) (ich|jetzt|nun|schon|bereits|da)|(meine )?augen (sitzen|sind|stehen)|i'?m|i am|i sit|i have moved|i'?ve moved|(my )?eyes (are|sit))\b"
+_ME = r"((ich|^\W*|>\W*)(\s*)(bin|sitze|stehe|hocke|throne\w*|residiere|wohne)|(bin|sitze|stehe|hocke|throne) (ich|jetzt|nun|schon|bereits|da)|(meine )?augen (sitzen|sind|stehen)|i'?m|i am|i sit|i have moved|i'?ve moved|(my )?eyes (are|sit))\b"
 MOVED = re.compile(r"\b" + _ME + r".*\b" + _WHERE + r"|\b" + _WHERE + r".*\b" + _ME, re.I)
 ENOUGH = re.compile(r"[.!?](?=[\s<])|</\w+>")
 
@@ -227,6 +227,21 @@ def failure(code: int, body: bytes) -> Exception:
     return _Refused(about_model, body) if code == 400 and kind is not NoCredit else kind(f"the address answers {code}")
 
 
+SHORT = 160             # characters of what a tool said that stay in the talk: enough to see that it was done
+
+
+def _deeds(messages: list[dict], number: int = 0) -> list[dict]:
+    """Calls and their results of one answer, shortened; everything else that was said back and forth is left out. The calls get names of their own: some addresses refuse a
+    name that comes twice, and Anthropic's thoughts may only come back in the answer they were thought for."""
+    out, name = [], lambda old: f"past{number}_{old}"[:60]
+    for message in messages:
+        if message.get("tool_calls"):
+            out.append({"role": "assistant", "content": None, "tool_calls": [call | {"id": name(call["id"])} for call in message["tool_calls"]]})
+        elif message["role"] == "tool":
+            out.append(message | {"tool_call_id": name(message["tool_call_id"]), "content": message["content"][:SHORT]})
+    return out
+
+
 class HarnessSession:
     """``key_file`` holds the key, if there is one; ``header`` is where the address wants it. ``unknown`` is shown if the model will not look things up,
     ``unchanged`` if it keeps saying that it has noted or deleted something and has not.
@@ -248,6 +263,8 @@ class HarnessSession:
         self._system, self._reminder, self._hub, self._notes = persona, reminder, hub, notes
         self._games, self._told, self._saw = " ".join(games), "", False         # what the tools said in this answer, and whether a picture was among it
         self._talk: list[dict] = []             # questions and answers so far, without tools
+        self._deeds: dict[int, list[dict]] = {}         # for each of these answers: which tools were called for it, and in short what they said
+        self._shows_deeds, self._answered = not decide_first, 0         # a small model is asked in two steps and was tuned without
         self._offered = [{"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}} for t in TOOLS]
         self._tools: asyncio.subprocess.Process | None = None
 
@@ -268,7 +285,8 @@ class HarnessSession:
         done: set[str] = set()
         self._told, self._saw = "", False
         question = {"role": "user", "content": (f"{notes}\n\n" if notes else "") + text + self._reminder}
-        messages = [{"role": "system", "content": self._system}, *self._talk, question]
+        messages = [{"role": "system", "content": self._system}, *(self._with_deeds() if self._shows_deeds else self._talk), question]
+        start = len(messages)
         answer, spent, looked, sent_back, force, fault, late = "", Counter(), False, 0, False, "", False
         self._must_look = bool(ABOUT_THE_DECK.search(text) or ABOUT_ITSELF.search(text) or _PLACE.search(text))
         if first := "game_trouble" if HANGS.search(text) else "deck_status" if STATE.search(text) else "":
@@ -280,7 +298,7 @@ class HarnessSession:
                          {"role": "tool", "tool_call_id": "look", "content": told}]
             looked = True
         if self._decide_first and not (looked and first == "deck_status"):          # decide first, without the persona; then talk, without the tools
-            choosing = [*self._talk[-2:], {"role": "user", "content": (f"{notes}\n\nThat was the background. " if notes else "") + f'The user says now: "{text}"'}, *messages[len(self._talk) + 2:]]         # else Gemma E2B noted our own line about the running game
+            choosing = [*self._talk[-2:], {"role": "user", "content": (f"{notes}\n\nThat was the background. " if notes else "") + f'The user says now: "{text}"'}, *messages[start:]]         # else Gemma E2B noted our own line about the running game
             async with asyncio.timeout(TURN_TIMEOUT_S):
                 for step in range(4):
                     name, arguments = await self._choose(choosing)          # one step at a time
@@ -377,7 +395,7 @@ class HarnessSession:
                     messages.append({"role": "user", "content": wrong})
                     continue
                 if wrong == CLAIMED and said:           # the claim is left out, and the bubble says how it is
-                    rest = ("" if "</say>" in said else "</say>") + ("" if "<show>" in said else f"<show>{self._unchanged}</show><mood>neutral</mood>")
+                    rest = ("" if "</say>" in said else "</say>") + ("" if "<show>" in said or not on_notes else f"<show>{self._unchanged}</show><mood>neutral</mood>")          # nobody asked about notes: then the bubble repeats what was said
                     answer += rest
                     yield Text(rest)
                 if wrong and not said:
@@ -385,7 +403,17 @@ class HarnessSession:
                     yield Text(answer)
                 break
         self._talk = [*self._talk, {"role": "user", "content": text}, {"role": "assistant", "content": answer}][-2 * KEPT:]
+        self._answered += 1
+        self._deeds[id(self._talk[-1])] = _deeds(messages[start:], self._answered)
+        self._deeds = {id(m): self._deeds[id(m)] for m in self._talk if id(m) in self._deeds}
         yield Done(dict(spent) | {"input_tokens": spent["prompt_tokens"], "output_tokens": spent["completion_tokens"]})
+
+    def _with_deeds(self) -> list[dict]:
+        """The talk with the tools that were used for every answer. Without them a model sees nothing but answers that say "done", and learns that saying so is enough (DeepSeek-Flash did)."""
+        out = []
+        for message in self._talk:
+            out += [*self._deeds.get(id(message), ()), message]
+        return out
 
     def interrupted(self, text: str, shown: str) -> None:
         """The user talked over the answer. What stood there belongs to the talk all the same, or "no, don't" means nothing the next time."""

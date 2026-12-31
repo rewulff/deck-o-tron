@@ -87,15 +87,29 @@ def test_what_counts_as_a_guess(text, known, found):
     assert bool(h.guessed(text, known)) == found
 
 
-async def test_it_remembers_the_talk_but_not_what_tools_said(server):
+async def test_the_talk_shows_what_was_really_done_and_only_in_short(server, monkeypatch):
     address, script, asked = server
-    script += [tool("deck_status"), words(GOOD), words("<say>Ja.</say>")]
+    script += [tool("deck_status"), words(GOOD), words("<say>Gern.</say>"), words("<say>Ja.</say>")]
     session = h.HarnessSession("P", address=address, model="m", reminder=" (R)", notes=lambda: "ZETTEL")
-    await ask(session, "Und jetzt?")
-    await ask(session, "Sicher?")
+    for question in ("Und jetzt?", "Danke", "Noch da?"):
+        await ask(session, question)
     await session.close()
-    last = asked[-1][0]["messages"]
-    assert [m["role"] for m in last] == ["system", "user", "assistant", "user"] and last[1]["content"] == "Und jetzt?" and last[3]["content"] == "ZETTEL\n\nSicher? (R)"
+    talk = asked[-1][0]["messages"]
+    assert talk[1]["content"] == "Und jetzt?" and talk[-1]["content"] == "ZETTEL\n\nNoch da? (R)"
+    assert [m["role"] for m in talk] == ["system", "user", "assistant", "tool", "assistant", "user", "assistant", "user"]
+    call, told = talk[2]["tool_calls"][0], talk[3]
+    assert call["function"]["name"] == "deck_status" and call["id"] == told["tool_call_id"] != "c1" and len(told["content"]) <= h.SHORT          # not the name it had: that may come again
+    assert talk[4]["content"] == GOOD
+
+
+async def test_a_small_model_sees_the_talk_as_before(server):
+    address, script, asked = server
+    script += [chosen("deck_status"), words('{"say": "Ja.", "show": "Ja.", "mood": "neutral"}'), chosen("just_talk"), words('{"say": "Ja.", "show": "Ja.", "mood": "neutral"}')]
+    session = h.HarnessSession("P", address=address, model="m", decide_first=True)
+    for question in ("Und jetzt?", "Danke"):
+        await ask(session, question)
+    await session.close()
+    assert not any("tool_calls" in m for m in asked[-1][0]["messages"])
 
 
 async def test_only_our_tools_and_only_so_many_rounds(server):
@@ -246,7 +260,7 @@ async def test_noted_is_not_said_in_talk_about_something_else(server):
     script += [words("<say>Lis Simon Leiter. Klingt wie ein Name.</say><show>Notiert als Name.</show><mood>amused</mood>")]
     session = h.HarnessSession("P", address=address, model="m", unchanged="UNCHANGED")
     said, _ = await ask(session, "Lis Simon Leiter.")
-    assert "Notiert" not in said and "UNCHANGED" in said and said.count("</say>") == 1
+    assert "Notiert" not in said and "UNCHANGED" not in said and said.count("</say>") == 1
 
 
 @pytest.mark.parametrize("answer", ["<say>Startoption entfernt. Endlich Ruhe.</say>", "<say>Noted. A statue would do.</say>"])
@@ -459,3 +473,11 @@ async def test_corners_of_a_game_may_be_talked_about(server, question, answer):
     script.append(words(answer))
     session = h.HarnessSession("P", address=address, model="m")
     assert await ask(session, question) == (answer, [])
+
+
+async def test_a_joke_with_a_false_note_in_it_does_not_talk_about_notes(server):
+    address, script, asked = server
+    script.append(words("<say>Treffen sich zwei Akkus. Der eine ist geladen.</say><show>Notiert: Code 4711.</show><mood>amused</mood>"))
+    session = h.HarnessSession("P", address=address, model="m", unchanged="UNVERÄNDERT")
+    said, _ = await ask(session, "Erzähl mir einen Witz.")
+    assert "geladen." in said and "UNVERÄNDERT" not in said and "4711" not in said

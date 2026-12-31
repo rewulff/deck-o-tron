@@ -71,9 +71,14 @@ More about the three under [The brain](#the-brain).
 
 ## Install on a Steam Deck
 
-1. Get `Deck-o-Tron-….zip` from the [latest release](https://github.com/rewulff/deck-o-tron/releases/latest) onto the Deck. The easiest way is a browser in Desktop Mode; it
-   lands in Downloads.
-2. Back in Gaming Mode: Decky, gear, General: switch on Developer mode. Developer, "Install Plugin from ZIP File", and choose the file.
+1. You need [Decky Loader](https://decky.xyz).
+2. Put the plugin in, one of two ways:
+   - **In Desktop Mode, with an icon** (handy right after installing Decky): download
+     [deck-o-tron.desktop](https://github.com/rewulff/deck-o-tron/releases/latest/download/deck-o-tron.desktop), put it on the desktop and double-click it. (If the browser
+     has named it `deck-o-tron.desktop.download`, rename it and take away the `.download`.) The first time it asks for
+     the administrator password of your Deck. **Keep the icon:** it also updates and repairs Deck-o-Tron when its menu does not load any more, then without a password.
+   - **In Gaming Mode:** Decky, gear, General: switch on Developer mode. Then Developer, "Install Plugin from URL":
+     `https://github.com/rewulff/deck-o-tron/releases/latest/download/Deck-o-Tron.zip`
 3. Open Deck-o-Tron in the Quick Access Menu and press **Set up**. It downloads about 1 GB from the original sources, each file checked against a pinned
    checksum. The menu may be closed meanwhile; an interrupted download goes on where it was.
 4. Press **Choose a brain** and say who thinks.
@@ -265,6 +270,7 @@ scripts/workshop.py      the computer at the other end of the developer mode
 scripts/deck-sync.sh     copies the program to a Deck, for development
 scripts/plugin-update.sh updates the installed Decky plugin and reloads it
 scripts/build-plugin.sh  builds the Decky plugin with the program in it
+scripts/desktop_install.py  the icon for the desktop: install, update, repair
 scripts/guide.py         checks the guide to the Deck against Steam's own files
 scripts/wheels.py        pins the Python packages for the Deck from uv.lock
 ```

@@ -75,7 +75,8 @@ TOOLS = [{
     "name": "change_yourself",
     "description": "Change your own looks and volume, at once and without a question, when the user asks for it: color of the eyes (blue is an ice blue), position "
                    "on the screen, volume of your voice in percent or 'louder'/'quieter', seconds the bubble "
-                   "and the eyes stay, percent of battery at which you speak up. Only what was asked for. Not the volume or brightness of the Deck.",
+                   "and the eyes stay, percent of battery at which you speak up. Only what was asked for. Not the volume or brightness of the Deck. "
+                   "You speak German and English: the language, like the talk button and whether you may look at the game, is changed by the user in the Deck-o-Tron menu; tell them so.",
     "inputSchema": {"type": "object", "additionalProperties": False, "minProperties": 1, "properties": {
         SAID.get(name, name): {"type": "string", "enum": [*OPTIONS[name], *(("louder", "quieter") if name == "volume" else ())]} for name in BY_VOICE}},
     "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},

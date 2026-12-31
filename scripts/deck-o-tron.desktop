@@ -1,0 +1,9 @@
+#!/usr/bin/env xdg-open
+[Desktop Entry]
+Type=Application
+Name=Deck-o-Tron: install or repair
+Name[de]=Deck-o-Tron installieren oder reparieren
+Exec=sh -c "rm -f /tmp/deck-o-tron-install.py; if curl -fsSL --connect-timeout 30 -o /tmp/deck-o-tron-install.py https://github.com/rewulff/deck-o-tron/releases/latest/download/install.py; then python3 -I /tmp/deck-o-tron-install.py; else zenity --error --width 420 --text 'GitHub cannot be reached. Is the Deck online?'; fi"
+Icon=steamdeck-gaming-return
+Terminal=false
+StartupNotify=true
