@@ -113,3 +113,37 @@ def test_a_gateway_that_names_no_models_offers_those_used_before(shop, menu, tmp
     menu("use", kind="claude")
     assert menu("try", kind="own", address=empty, key=None)["models"] == ["one", "two"]
     assert menu("try", kind="own", address=shop[0].replace("/v1", "/other/empty/v1"), key="good") == {"problem": "brain_no_list"}
+
+
+def test_who_chooses_no_model_gets_the_small_one_and_an_update_can_change_it(tmp_path, monkeypatch):
+    w.save(tmp_path, w.tidy("anthropic", "", ""), "geheim")
+    assert w.load(tmp_path).model == "claude-haiku-5-5" == w.last(tmp_path).model
+    monkeypatch.setitem(w.SUGGESTED, "anthropic", "claude-haiku-9")
+    assert w.load(tmp_path).model == "claude-haiku-9"
+    w.save(tmp_path, w.tidy("anthropic", "", "claude-something"))
+    assert w.load(tmp_path).model == "claude-something"
+
+
+def test_a_wrong_key_is_told_before_it_is_kept(menu, tmp_path, monkeypatch):
+    def models(which, key):
+        if key.read_text() != "good":
+            raise ValueError("brain_bad_key")
+        return ["m"]
+    monkeypatch.setattr(w, "models", models)
+    assert menu("use", kind="anthropic", key="bad") == {"problem": "brain_bad_key"} and not (tmp_path / "brain.key").exists()
+    assert menu("use", kind="anthropic", key=" good\n") == {} and menu(None)["model"] == "claude-haiku-5-5"
+
+
+def test_claude_with_a_key_has_an_address_of_its_own_and_suggests_the_model_that_was_tried(shop, tmp_path, monkeypatch):
+    claude = w.tidy("anthropic", "http://elsewhere", "m")
+    assert claude.address == "https://api.anthropic.com/v1" and claude.place == "Anthropic"
+    seen = []
+
+    class Opener:
+        def open(self, request, timeout):
+            seen.append({name.lower(): value for name, value in request.header_items()})
+            return io.BytesIO(json.dumps({"data": [{"id": "claude-a"}, {"id": "claude-haiku-5-5"}, {"id": "claude-z"}]}).encode())
+    monkeypatch.setattr(w.urllib.request, "build_opener", lambda *_: Opener())
+    (tmp_path / "key").write_text("geheim")
+    assert w.models(claude, tmp_path / "key") == ["claude-haiku-5-5", "claude-a", "claude-z"]
+    assert seen[0]["x-api-key"] == "geheim" and "authorization" not in seen[0]

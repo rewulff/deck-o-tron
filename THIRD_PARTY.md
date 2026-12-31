@@ -1,6 +1,6 @@
 # Third-party parts
 
-Deck-o-Tron itself is licensed under MIT (`LICENSE`). This repository contains no third-party code, models or voices, and a few pictures made with other people's tools, see the end; the built Decky plugin contains one small part, see below. Unofficial project, not affiliated with Anthropic or Valve. Checked on 2026-12-30.
+Deck-o-Tron itself is licensed under MIT (`LICENSE`). This repository contains no third-party code, models or voices, and a few pictures made with other people's tools, see the end; the built Decky plugin contains three small parts, see below. Unofficial project, not affiliated with Anthropic, OpenAI or Valve. Checked on 2026-12-31.
 
 ## Downloaded by the user with `deck-o-tron setup`
 
@@ -30,12 +30,12 @@ Versions in `uv.lock`. Not part of this repository or the plugin: on a Deck `set
 ## In the Decky plugin
 
 The built plugin contains the small connection code of `@decky/api` 1.2.0 (LGPL-2.1, https://github.com/SteamDeckHomebrew/loader-api,
-unchanged; licence text in `licenses/decky-api-LGPL-2.1.txt`); its source is in the npm package. Builds with sign-in by phone also contain `qrcode.react` 4.2.0 (ISC, https://github.com/zpao/qrcode.react); the published ZIP does not. `@decky/ui` and React are not bundled, Decky provides them. The build tools (rollup,
+unchanged; licence text in `licenses/decky-api-LGPL-2.1.txt`); its source is in the npm package. It also contains `qrcode.react` 4.2.0 (ISC, https://github.com/zpao/qrcode.react, `licenses/qrcode.react-ISC.txt`), which draws the QR code, and in it the QR Code generator of Project Nayuki (MIT, https://www.nayuki.io/page/qr-code-generator-library, `licenses/qr-code-generator-MIT.txt`). `@decky/ui` and React are not bundled, Decky provides them. The build tools (rollup,
 TypeScript, `@decky/rollup`) are locked in `plugin/pnpm-lock.yaml` and not part of the plugin.
 
 ## Used where it is already installed
 
-Claude Code CLI (Anthropic's terms; the user installs it, on request with a button that runs Anthropic's unchanged installer, and signs in), and on SteamOS Python, libX11, cairo and PipeWire's tools.
+On SteamOS Python, libX11, cairo and PipeWire's tools. The source can also use the Claude Code CLI of whoever has it (Anthropic's terms); the published menu does not offer that.
 
 ## Pictures
 

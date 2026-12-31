@@ -15,8 +15,9 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
 
+from . import trace
 from .deck.trouble import harmless
-from .memory import ASKED, LENGTH, Memory, tidy
+from .memory import ASKED, LENGTH, Memory, is_secret, tidy
 
 log = logging.getLogger(__name__)
 
@@ -25,7 +26,7 @@ WATTS = range(5, 16)            # Steam allows 3, but then the Deck can become t
 HANDS_TIMEOUT_S = 10
 START_WAIT_S = 8
 EYES_WAIT_S = 10       # right after waking up the eyes need some seconds to connect
-STOP_WAIT_S = 10
+STOP_WAIT_S = 20        # the picture is gone long before Steam calls a game closed
 REMEDIES = {"disable_vkbasalt": "Decky LSFG-VK"}           # in which plugin the steps are
 STEPS_STAY_S = 120       # a bubble with steps to follow in a menu
 TRY_WAIT_S, TRY_GOOD_S = 40, 15        # for a try without add-ons: until it starts and ends, and how long it has to run to count
@@ -193,6 +194,8 @@ class Mate:
     # -- memory: no question before it, because the user has just asked for it; a button takes it back
     async def remember(self, text: str, about: str = "user", instead_of: list | None = None) -> dict:
         memory, ui = self._notebook(), self._ui()
+        if is_secret(text) or is_secret(self._heard()):          # the model often leaves out what it is a password for
+            raise Refused("this is a password or PIN of an account, and notes are no place for it: they are plain text. Say so; nothing was noted")
         game = await asyncio.to_thread(self._screen.game) if about == "game" else None
         if game and text.casefold().startswith(game.casefold()):         # the game is noted anyway
             text = text[len(game):].lstrip(" :,-–") or text
@@ -434,15 +437,33 @@ class Mate:
                 appid, game = next(reversed(there.items()))
                 which = {"game_id": game_id(appid)}
 
+            there = await asyncio.to_thread(self._running)
+            known = [number for number, title in there.items() if plain(title) == plain(game or "")] or (list(there) if len(there) == 1 else [])
+
             async def still() -> bool:
-                return appid in await asyncio.to_thread(self._running) if which else (await self.hands.do("read"))["game"] == game
+                """Steam may go on naming a game half a minute after it has gone (seen on SteamOS 3.9), and the processes may outlive the picture: it is closed when one of them says so."""
+                steam = bool(which) or (await self.hands.do("read"))["game"] == game
+                process = not known or known[0] in await asyncio.to_thread(self._running)
+                trace.note("closing", steam=steam, process=process if known else None)
+                return steam and process
             if not game:
                 raise Refused("no game is running")
             if not await self._confirm(self._ui()["ask_stop"].format(game=game)):
                 raise Refused("the user did not confirm it, the game keeps running")
             for force in (False, True):
-                if force and not await self._confirm(self._ui()["ask_stop_hard"].format(game=game)):
-                    break
+                if force:
+                    said = asyncio.create_task(self._confirm(self._ui()["ask_stop_hard"].format(game=game)))
+                    try:
+                        while not said.done():          # it may close by itself while the question stands there: then nobody has to answer
+                            await asyncio.wait([said], timeout=1)
+                            if not said.done() and not await still():
+                                return {"done": True, "now": f"{game} was closed, it only took a while"}
+                    finally:
+                        said.cancel()
+                    if not said.result():
+                        if await still():
+                            break
+                        return {"done": True, "now": f"{game} was closed, it only took a while"}
                 log.info("closing the game%s", " by force" if force else "")
                 await self.hands.do("stop", game=game, **which, **({"force": True} if force else {}))          # only this one, even if another has come to the front meanwhile
                 for _ in range(STOP_WAIT_S):

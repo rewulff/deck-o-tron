@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass, replace
 from functools import partial
 from pathlib import Path
 
+from . import trace
 from .deck.buttons import TALK, answers, split
 from .deck.face import COLOURS, POSITIONS
 from .effects import VOICES
@@ -28,6 +29,7 @@ class Choice:
     color: str = "red"          # of the eyes
     battery: str = "off"        # percent at which it speaks up by itself
     volume: str = "100"         # percent; 100 is the voice as it was made
+    trace: str = "off"          # the developer mode, see trace.py
 
     @property
     def valid(self) -> bool:
@@ -41,11 +43,11 @@ class Choice:
 OPTIONS = {     # in the order a settings page shows them
     "position": tuple(POSITIONS), "color": tuple(COLOURS), "eyes": ("bubble", "60", "300", "always"), "bubble": ("5", "10", "20", "40"),
     "volume": tuple(str(n) for n in range(20, 201, 20)), "battery": ("off", "10", "15", "20", "30"), "look": ("ask", "yes", "no"),
-    "language": tuple(LOCALES), "button": TALK}
+    "language": tuple(LOCALES), "button": TALK, "trace": ("off", "on")}
 
 
 BY_VOICE = ("color", "position", "volume", "bubble", "eyes", "battery")       # what it may change about itself when asked to
-# Not the look at the game (a promise about privacy), nor the button and the language (whoever got them by mistake could hardly ask for the old ones).
+# Not the look at the game (a promise about privacy), nor the record of what is said, nor the button and the language (whoever got them by mistake could hardly ask for the old ones).
 
 
 def wished(choice: Choice, wishes: dict) -> Choice:
@@ -81,7 +83,7 @@ def describe(choice: Choice, place: str = "Anthropic") -> dict:
     names = {"language": {key: locale["name"] for key, locale in LOCALES.items()}}
     return {"ui": ui, "locale": choice.language, "settings": asdict(choice), "options": {
         option: [{"id": key, "name": f"{key} %" if option in ("volume", "battery") and key.isdigit() else names.get(option, {}).get(key) or ui.get(f"{option}_{key}", key)} for key in keys]
-        for option, keys in OPTIONS.items()}, "sliders": ["volume"]}
+        for option, keys in OPTIONS.items()}, "sliders": ["volume"], "switches": ["trace"]}
 
 
 def button_names(talk: str, ui: dict) -> dict[str, str]:
@@ -92,8 +94,11 @@ def button_names(talk: str, ui: dict) -> dict[str, str]:
     return {"button": said, "yes": held + yes, "no": held + no}
 
 
-def system_prompt(locale: dict, games: list[str]) -> str:
-    """The persona plus the library: with it the model repairs most titles that recognition got wrong."""
+def system_prompt(locale: dict, games: list[str], small: bool = False) -> str:
+    """The persona plus the library: with it the model repairs most titles that recognition got wrong. For a small model that only talks
+    here: a sixth of it, with two examples instead of thirteen, because it holds on to them."""
+    if small:
+        return "\n".join(locale["persona_small"])
     return "\n".join([*locale["persona"], locale["library"].format(games=", ".join(games))])
 
 
@@ -164,6 +169,7 @@ class Companion:
         if new_language and self.voice:
             self.voice.close()
         voice.gain = int(choice.volume) / 100
+        trace.switch(choice.trace == "on")
         self.voice, self.choice = voice, choice
 
     def stored(self) -> Choice | None:

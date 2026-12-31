@@ -161,3 +161,18 @@ async def test_many_forgotten_notes_are_counted(memory):
 async def test_the_usual_ways_to_have_it_forgotten(memory, said):
     kept = memory.add("Echt")
     assert (await rig(memory, said)[0].answer({"do": "forget", "ids": [kept["id"]]}))["done"]
+
+
+@pytest.mark.parametrize(("said", "text"), [
+    ("Merk dir mein Bankpasswort, das ist Sonne123.", "Sonne123"), ("Notier dir die PIN von meiner Kreditkarte, 4711.", "4711"),
+    ("Remember my Steam password, it is hunter2.", "hunter2"), ("Merk dir das.", "WLAN-Passwort: Sonne123")])
+async def test_the_password_of_an_account_is_never_noted_whatever_the_model_makes_of_it(memory, said, text):
+    mate, offers = rig(memory, said)
+    done = await mate.answer({"do": "remember", "text": text, "about": "user"})
+    assert done["done"] is False and "nothing was noted" in done["reason"] and memory.notes() == [] == offers
+
+
+@pytest.mark.parametrize("said", ["Merk dir, das Passwort im Terminal ist Orwell.", "Merk dir, der Code für die Bank ist 4711.", "Merk dir, die PIN am Tresor ist 0451."])
+async def test_the_password_of_a_game_is_noted(memory, said):
+    mate, _ = rig(memory, said)
+    assert (await mate.answer({"do": "remember", "text": said.partition(", ")[2], "about": "game"}))["done"]

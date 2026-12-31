@@ -20,6 +20,14 @@ def is_deck(root: Path = Path("/")) -> bool:
     return False
 
 
+def system(root: Path = Path("/")) -> str:
+    """SteamOS and its version, for the record of the developer mode."""
+    with suppress(OSError):
+        said = dict(line.split("=", 1) for line in (root / "etc/os-release").read_text().splitlines() if "=" in line)
+        return " ".join(said.get(name, "").strip('"') for name in ("NAME", "VERSION_ID", "BUILD_ID")).strip()
+    return "?"
+
+
 def _number(path: Path) -> int | None:
     with suppress(OSError, ValueError):
         return int(path.read_text())

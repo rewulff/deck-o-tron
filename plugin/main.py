@@ -3,7 +3,8 @@
 Brain and body run as services of their own (see scripts/deck-o-tron), so a restart of Decky does not end a conversation.
 Side effects: starts and stops these services and remembers whether they should run in Decky's settings folder for this plugin. "Set up" puts
 the program into ~/.local/share/deck-o-tron/app and lets it download about 1 GB there; a second button runs Anthropic's installer for Claude Code.
-While the menu is open it asks GitHub for a new version, at most once a day or when the user presses the button. It installs none itself.
+While the menu is open it asks GitHub for a new version, at most once a day or when the user presses the button. In the developer mode it asks the computer that the user
+has connected instead. It installs none itself.
 """
 import asyncio
 import json
@@ -120,6 +121,9 @@ class Plugin:
     _progress = None        # what it said last, for a menu that is opened meanwhile
     _hub = None             # the task that waits for work from the brain, and its open end
     _writer = None
+    _phone = None           # the page for entering a key with the phone, and the task that listens to it
+    _phone_key = ""         # what came from there, until it is used or the window is closed
+    _phone_said = {}
 
     async def state(self) -> str:
         """missing, incomplete, off, waking, awake or failed. Cheap enough to ask every second."""
@@ -202,8 +206,12 @@ class Plugin:
         return await self.describe()
 
     async def update(self, now: bool = False) -> dict:
-        """{"installed": …, "new": None or {"version", "url", "sha256"}, "reached": …}. Asks GitHub at most once a day unless ``now``."""
+        """{"installed": …, "new": None or {"version", "url", "sha256"}, "reached": …, "from"?: …}. Asks GitHub at most once a day unless ``now``, or in the developer mode
+        the computer that the user has connected, every time."""
         installed = json.loads((Path(decky.DECKY_PLUGIN_DIR) / "package.json").read_text())["version"]
+        if source := await self._workshop():
+            offer = source.get("new")
+            return {"installed": installed, "reached": "problem" not in source, "from": source["address"], "new": offer if offer and number(offer["version"]) > number(installed) else None}
         known, reached = {"at": 0, "latest": None}, True
         with suppress(OSError, ValueError):
             known = json.loads(LATEST.read_text())
@@ -219,6 +227,25 @@ class Plugin:
                 LATEST.write_text(json.dumps(known))
         latest = known["latest"]
         return {"installed": installed, "reached": reached, "new": latest if latest and number(latest["version"]) > number(installed) else None}
+
+    async def _workshop(self) -> dict:
+        """What the connected computer offers; {} unless there is one and the developer mode is on."""
+        about = await self.describe()
+        if not about or about["settings"].get("trace") != "on":
+            return {}
+        worked, said = await ask("workshop", "latest")
+        told = json.loads(said) if worked else {}
+        return told if told.get("address") else {}
+
+    async def workshop(self) -> dict:
+        """{"address", "device"} of the connected computer, both empty without one."""
+        worked, said = await ask("workshop") if PROGRAM.is_file() else (False, "")
+        return json.loads(said) if worked else {"address": "", "device": ""}
+
+    async def workshop_connect(self, typed: str) -> dict:
+        """Connect with "address:port/code", or end it with "". {"address", "device", "problem"?}"""
+        worked, said = await ask("workshop", "connect", say=typed.replace("\n", " ") + "\n")
+        return json.loads(said) if worked else {"address": "", "device": "", "problem": "workshop_unreached"}
 
     async def notes(self) -> list[dict]:
         """What the user has asked it to remember."""
@@ -239,17 +266,58 @@ class Plugin:
         worked, said = await ask("brain") if PROGRAM.is_file() else (False, "")
         return json.loads(said) if worked else {"kind": "claude", "address": "", "model": "", "place": "Anthropic", "last": {"kind": "claude", "address": "", "model": "", "has_key": False}}
 
+    def _with_key(self, wish: dict) -> str:
+        """What goes to the program. A key that came from the phone is known here only; the menu says "phone" instead."""
+        phone = wish.pop("phone", False)
+        return json.dumps(wish | ({"key": self._phone_key} if phone else {})) + "\n"
+
+    async def phone_key_start(self, kind: str) -> None:
+        """Open the page for the phone. phone_key_state says how it goes."""
+        await self.phone_key_stop()
+        process = await asyncio.create_subprocess_exec(str(PROGRAM), "phone-key", kind if kind in ("anthropic", "openai") else "own", env=environment(), stdin=asyncio.subprocess.DEVNULL,
+                                                       stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+
+        async def follow() -> None:
+            while line := await process.stdout.readline():
+                event = json.loads(line)
+                if event["event"] == "key":
+                    self._phone_key = event["key"]
+                    self._phone_said = {"got": event["key"][-4:]}
+                else:
+                    self._phone_said = {name: event[name] for name in ("link", "problem") if name in event}
+            if "link" in self._phone_said:
+                self._phone_said = {"problem": "phone_ended"}
+        self._phone = process, asyncio.create_task(follow())
+
+    async def phone_key_state(self) -> dict:
+        """{} | {"link"} | {"got": the last four letters} | {"problem": key of a text}"""
+        return self._phone_said
+
+    async def phone_key_stop(self) -> None:
+        """Close the page and forget the key: called when the window is closed, too."""
+        (process, listener), self._phone = self._phone or (None, None), None
+        self._phone_key, self._phone_said = "", {}
+        if process:
+            listener.cancel()
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+
     async def brain_models(self, wish: dict) -> dict:
         """{"models": […]} of what the user has typed, or {"problem": key of a text}."""
-        worked, said = await ask("brain", "try", say=json.dumps(wish) + "\n")
+        worked, said = await ask("brain", "try", say=self._with_key(wish))
         return json.loads(said) if worked else {"problem": "brain_unreached"}
 
     async def use_brain(self, wish: dict) -> dict:
-        """Keep it, and begin a new conversation if it is awake."""
-        worked, said = await ask("brain", "use", say=json.dumps(wish) + "\n")
+        """Keep it, and begin a new conversation if it is awake, or for the first time."""
+        worked, said = await ask("brain", "use", say=self._with_key(wish))
         told = json.loads(said) if worked else {"problem": "brain_unreached"}
-        if "problem" not in told and await self.state() in ("awake", "waking", "failed"):
-            await ask("start")
+        if "problem" not in told:
+            state = await self.state()
+            if state == "off" and not MEMORY.is_file() and wish.get("kind") != "claude":         # nobody has switched it off: a new user expects it to begin now
+                await self.switch(True)
+            elif state in ("awake", "waking", "failed"):
+                await ask("start")
         return told
 
     async def account(self) -> dict:
@@ -344,10 +412,15 @@ class Plugin:
         if self._hub:
             self._hub.cancel()
         await self.login_stop()
+        await self.phone_key_stop()
 
     async def _main(self) -> None:
         """Bring it back after a restart of the Deck, if it was on. The user's session may need a moment."""
         self._hub = asyncio.create_task(self._work())
+        for record in (PROGRAM.parent / "runtime/trace").glob("*.jsonl"):           # of the developer mode; the program does it as well, but it may be off
+            with suppress(OSError):
+                if time.time() - record.stat().st_mtime > 7 * 24 * 3600:
+                    record.unlink()
         if PROGRAM.is_file() and (outdated() or (MEMORY.is_file() and await self.state() == "incomplete")):
             await self.setup()          # the plugin was updated, or SteamOS brought a new Python; starts it again afterwards
             return

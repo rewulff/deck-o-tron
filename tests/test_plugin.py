@@ -2,6 +2,8 @@
 import asyncio
 import importlib.util
 import json
+import time
+import os
 import shutil
 import sys
 import tempfile
@@ -27,7 +29,9 @@ case "$1" in
   notes) cat "$here/notes" ;;
   forget) [ "$2" = all ] && echo '[]' > "$here/notes"; [ "$2" = 7 ] && exit 2; cat "$here/notes" ;;
   brain) if [ -n "$2" ]; then read -r wish; echo "$wish" > "$here/wish"; echo '{}'; else echo '{"kind": "own"}'; fi ;;
-  describe) echo '{"settings": {"color": "blue"}}' ;;
+  phone-key) echo '{"event": "link", "link": "http://10.0.0.5:1/x#y"}'; while [ ! -f "$here/sent" ]; do sleep 0.05; done; echo '{"event": "key", "key": "sk-ant-geheim"}' ;;
+  describe) if [ -f "$here/dev" ]; then echo '{"settings": {"trace": "on"}}'; else echo '{"settings": {"color": "blue"}}'; fi ;;
+  workshop) echo '{"address": "10.0.0.5:8124", "device": "abcdef", "new": {"version": "99.0.0", "url": "http://10.0.0.5:8124/x.zip", "sha256": "0"}}' ;;
   setup) cat "$here/progress"; echo "$(cat "$here/VERSION")" > "$here/setup-of"; [ -f "$here/broken" ] && exit 1; exit 0 ;;
   set) [ "$2" = language=de-DE ] && exit 0; [ "$2" = color=blue ] || { echo "not possible" >&2; exit 2; } ;;
 esac
@@ -414,3 +418,61 @@ async def test_another_brain_starts_a_new_conversation_and_the_key_is_in_no_comm
     calls = (folder / "calls").read_text()
     assert calls.split().count("start") == 2 and "geheim" not in calls + str(errors) + (folder / "env").read_text() and "geheim" in (folder / "wish").read_text()
     assert (await plugin.brain())["kind"] == "own"
+
+
+async def test_the_first_brain_that_is_chosen_wakes_it_but_not_against_the_switch(deck):
+    load, install, folder, _ = deck
+    install()
+    plugin, wish = load(), {"kind": "anthropic", "address": "", "model": "m", "key": "geheim"}
+    assert await plugin.use_brain(wish) == {} and await plugin.state() == "awake"
+    await plugin.switch(False)
+    assert await plugin.use_brain(wish) == {} and await plugin.state() == "off"
+
+
+async def test_a_key_from_the_phone_reaches_the_program_and_never_the_menu(deck):
+    load, install, folder, errors = deck
+    install()
+    plugin = load()
+    await plugin.phone_key_start("anthropic")
+    while not (said := await plugin.phone_key_state()):
+        await REAL_SLEEP(0.02)
+    assert said == {"link": "http://10.0.0.5:1/x#y"}
+    (folder / "sent").touch()
+    while "link" in (said := await plugin.phone_key_state()):
+        await REAL_SLEEP(0.02)
+    assert said == {"got": "heim"}
+    assert await plugin.use_brain({"kind": "anthropic", "address": "", "model": "", "key": "", "phone": True}) == {}
+    assert json.loads((folder / "wish").read_text())["key"] == "sk-ant-geheim" and "geheim" not in (folder / "calls").read_text() + str(errors) + str(sys.modules["decky"].events)
+    await plugin.phone_key_stop()
+    assert await plugin.phone_key_state() == {}
+
+
+async def test_in_the_developer_mode_new_versions_come_from_the_connected_computer(deck, monkeypatch, tmp_path):
+    load, install, folder, _ = deck
+    install()
+    (tmp_path / "plugin").mkdir(exist_ok=True)
+    (tmp_path / "plugin/package.json").write_text('{"version": "0.1.0"}')
+    plugin, asked = load(), []
+
+    async def fetch(url):
+        asked.append(url)
+        raise OSError
+    monkeypatch.setitem(plugin.update.__globals__, "fetch", fetch)
+    (folder / "dev").touch()
+    told = await plugin.update(True)
+    assert told["new"]["version"] == "99.0.0" and told["from"] == "10.0.0.5:8124" and told["reached"] and not asked
+    (folder / "dev").unlink()
+    told = await plugin.update(True)
+    assert told["new"] is None and "from" not in told and len(asked) == 1
+
+
+async def test_old_records_go_even_if_the_program_is_off(deck):
+    load, install, folder, _ = deck
+    install()
+    (folder / "runtime/trace").mkdir(parents=True)
+    old, new = folder / "runtime/trace/2026-12-01.jsonl", folder / "runtime/trace/2026-12-30.jsonl"
+    old.write_text("{}"), new.write_text("{}")
+    os.utime(old, (time.time() - 8 * 86400,) * 2)
+    plugin = load()
+    await plugin._main()
+    assert not old.exists() and new.exists()

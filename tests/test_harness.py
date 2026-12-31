@@ -49,6 +49,11 @@ def server():
     http_server.shutdown()
 
 
+def chose_without_persona(body):
+    """The second try: a tool has to be called, and the persona with its examples in words is not there."""
+    return body["tool_choice"] == "required" and body["messages"][0]["content"] != "P" and "just_talk" in [t["function"]["name"] for t in body["tools"]]
+
+
 async def ask(session, question):
     events = [e async for e in session.ask(question)]
     assert isinstance(events[-1], Done)
@@ -71,7 +76,7 @@ async def test_a_guessed_value_is_never_heard_and_it_is_sent_to_look(server):
     session = h.HarnessSession("P", address=address, model="m")
     said, used = await ask(session, "Und jetzt?")
     await session.close()
-    assert "vierzig" not in said and "23" not in said and GOOD in said and used == ["mcp__deck__deck_status"] and asked[1][0]["messages"][-1]["content"] == h.LOOK
+    assert "vierzig" not in said and "23" not in said and GOOD in said and used == ["mcp__deck__deck_status"] and chose_without_persona(asked[1][0])
 
 
 @pytest.mark.parametrize("text,known,found", [
@@ -122,10 +127,11 @@ async def test_the_key_goes_only_to_the_chosen_address(server, tmp_path):
     assert len(asked) == 2 and "geheim" not in str(no.value)
 
 
-@pytest.mark.parametrize("code,body,error", [(404, b"", ModelGone), (400, b'{"error": "Model x is not allowed"}', ModelGone), (500, b"oops", BrainError), (429, b"model is busy", BrainError)])
+@pytest.mark.parametrize("code,body,error", [(404, b"", ModelGone), (400, b'{"error": "Model x is not allowed"}', ModelGone), (500, b"oops", BrainError), (429, b"model is busy", h.Busy), (429, b"insufficient_quota", h.NoCredit), (401, b"", h.KeyRefused),
+                                             (400, b'{"error": {"type": "invalid_request_error", "message": "Your credit balance is too low to access the API"}}', h.NoCredit), (403, b'{"type": "billing_error"}', h.NoCredit)])
 async def test_failures_are_told_apart(server, code, body, error):
     address, script, _ = server
-    script += [(code, {}, body)] * (len(h.LESS_THINKING) if code == 400 else 1)
+    script += [(code, {}, body)] * (len(h.LESS_THINKING) if code == 400 and error is ModelGone else 1)
     with pytest.raises(error) as why:
         await ask(h.HarnessSession("P", address=address, model="m"), "Hi")
     assert type(why.value) is error
@@ -209,7 +215,7 @@ async def test_deleted_is_only_said_when_it_was(server):
     script += [words(DELETED)] * (h.BACK + 1)
     session = h.HarnessSession("P", address=address, model="m", unchanged="UNCHANGED")
     said, _ = await ask(session, "Die anderen Codes darfst du auch löschen.")
-    assert "gelöscht" not in said and "UNCHANGED" in said and asked[1][0]["messages"][-1]["content"] == h.CLAIMED
+    assert "gelöscht" not in said and "UNCHANGED" in said and chose_without_persona(asked[1][0])
 
 
 async def test_a_follow_up_about_notes_is_judged_too(server):
@@ -231,7 +237,7 @@ async def test_a_tool_call_written_as_text_is_not_shown(server):
     address, script, asked = server
     script += [words('<forget">\n<invoke name="forget">\n<parameter name="ids">[1]</parameter>\n</invoke>\n</forget>'), tool("deck_status"), words("<say>Gut.</say>")]
     session = h.HarnessSession("P", address=address, model="m")
-    assert (await ask(session, "Los"))[0] == "<say>Gut.</say>" and asked[1][0]["messages"][-1]["content"] == h.AS_TEXT
+    assert (await ask(session, "Los"))[0] == "<say>Gut.</say>" and chose_without_persona(asked[1][0])
     await session.close()
 
 
@@ -254,3 +260,202 @@ async def test_the_rest_may_be_removed_or_noted_as_a_joke(server, answer):
                                             ("Ich hänge hier fest.", False), ("I am stuck.", False), ("Starte das Spiel.", False), ("Mach deine Augen schwarz.", False)])
 def test_a_hanging_game_is_looked_at_before_the_model_is_asked(question, looks):
     assert bool(h.HANGS.search(question)) == looks
+
+
+async def test_an_answer_without_an_end_is_cut_off(server):
+    address, script, asked = server
+    script += [words("<say>" + "und dann und wann " * 400), words("<say>Gut.</say>")]
+    assert (await ask(h.HarnessSession("P", address=address, model="m"), "Los"))[0] == "<say>Gut.</say>" and asked[1][0]["messages"][-1]["content"] == h.STOP
+
+
+async def test_a_call_without_an_end_is_not_made(server):
+    address, script, asked = server
+    script += [tool("deck_status", '{"x": "' + "a" * 9000), words("<say>Gut.</say>")]
+    assert await ask(h.HarnessSession("P", address=address, model="m"), "Los") == ("<say>Gut.</say>", [])
+
+
+async def test_if_there_is_nothing_to_do_after_all_it_hears_what_was_wrong(server):
+    address, script, asked = server
+    script += [words("<say>Notiert.</say>"), tool("just_talk"), words("<say>Klingt gut.</say>")]
+    session = h.HarnessSession("P", address=address, model="m")
+    assert await ask(session, "Lis Simon Leiter.") == ("<say>Klingt gut.</say>", []) and asked[2][0]["messages"][-1]["content"] == h.CLAIMED and "tool_choice" not in asked[2][0]
+
+
+def chosen(tool, **arguments):
+    return words(json.dumps({"tool": tool, "arguments": arguments}))
+
+
+async def test_a_small_model_decides_first_and_then_talks_without_tools(server):
+    address, script, asked = server
+    script += [chosen("deck_status"), words(GOOD)]
+    session = h.HarnessSession("P", address=address, model="m", decide_first=True)
+    assert await ask(session, "Und jetzt?") == (GOOD, ["mcp__deck__deck_status"])
+    await session.close()
+    choose, talk = asked[0][0], asked[1][0]
+    assert choose["response_format"]["type"] == "json_schema" and "P" != choose["messages"][0]["content"] and "tools" not in choose
+    assert talk["messages"][0]["content"] == "P" and "tools" not in talk and talk["response_format"]["json_schema"]["schema"]["required"] == ["say", "show", "mood"] and json.loads(talk["messages"][-2]["content"])["battery"]
+
+
+async def test_a_small_model_may_just_talk(server):
+    address, script, asked = server
+    script += [chosen("just_talk"), words("<say>Gern.</say>")]
+    assert await ask(h.HarnessSession("P", address=address, model="m", decide_first=True), "Danke.") == ("<say>Gern.</say>", []) and len(asked) == 2
+
+
+@pytest.mark.parametrize("no_grammar", [[(400, {}, b"response_format is not supported")], [words("Ich schaue mal nach.")]])
+async def test_without_a_grammar_the_tool_is_asked_for_in_the_usual_way(server, no_grammar):
+    address, script, asked = server
+    script += [*no_grammar, tool("deck_status"), words(GOOD), tool("just_talk"), words("<say>Gern.</say>")]
+    session = h.HarnessSession("P", address=address, model="m", decide_first=True)
+    assert await ask(session, "Und jetzt?") == (GOOD, ["mcp__deck__deck_status"]) and chose_without_persona(asked[len(no_grammar)][0])
+    assert (await ask(session, "Danke."))[0] == "<say>Gern.</say>" and "response_format" not in asked[-2][0]         # it is not tried again
+    assert "thinking" in asked[-1][0]
+    await session.close()
+
+
+async def test_the_next_step_that_a_tool_asks_for_is_taken(server, monkeypatch):
+    address, script, asked = server
+    script += [chosen("launch_options", name="Hades", action="try_without"), chosen("stop_game"), chosen("just_talk"), words("<say>Zu.</say>")]
+    session, used = h.HarnessSession("P", address=address, model="m", decide_first=True), []
+
+    async def use(name, arguments):
+        used.append(name)
+        return json.dumps({"done": False, "reason": "first close Hades: call stop_game now, then this again"}), ""
+    monkeypatch.setattr(session, "_use", use)
+    assert (await ask(session, "Repariere das."))[0] == "<say>Zu.</say>" and used == ["launch_options", "stop_game"]
+
+
+async def test_what_is_written_in_the_fixed_form_arrives_as_everybody_elses(server):
+    address, script, asked = server
+    script += [chosen("just_talk"), words('{"say": "Zwei. Sätze \\"hier\\".", "show": "Größe \\u00fc <b>", "mood": "smug"}')]
+    said, _ = await ask(h.HarnessSession("P", address=address, model="m", decide_first=True), "Hallo.")
+    assert said == '<say>Zwei. Sätze "hier".</say><show>Größe ü ‹b></show><mood>smug</mood>'
+
+
+def test_the_tags_only_ever_grow():
+    raw = '{"say": "Ein \\"Wort\\" \\u00fcber\\nzwei.", "show": "58 %", "mood": "amused"}'
+    seen = ""
+    for n in range(len(raw) + 1):
+        now = h.as_tags(raw[:n])
+        assert now.startswith(seen)
+        seen = now
+    assert seen == '<say>Ein "Wort" über\nzwei.</say><show>58 %</show><mood>amused</mood>'
+
+
+async def test_an_address_without_the_fixed_form_talks_in_tags(server):
+    address, script, asked = server
+    script += [chosen("just_talk"), (400, {}, b"no"), words("<say>Gern.</say>"), chosen("just_talk"), words("<say>Gut.</say>")]
+    session = h.HarnessSession("P", address=address, model="m", decide_first=True)
+    assert (await ask(session, "Danke."))[0] == "<say>Gern.</say>" and "JSON" not in str(asked[2][0]["messages"])
+    assert (await ask(session, "Gut."))[0] == "<say>Gut.</say>" and "response_format" not in asked[4][0]
+
+
+async def test_an_empty_answer_does_not_stand_in_the_way_of_the_next(server):
+    address, script, asked = server
+    script += [chosen("just_talk"), words(""), chosen("just_talk"), words("<say>Da bin ich.</say>")]
+    session = h.HarnessSession("P", address=address, model="m", decide_first=True)
+    await ask(session, "Eins.")
+    assert (await ask(session, "Zwei."))[0] == "<say>Da bin ich.</say>"
+
+
+async def test_one_choice_that_was_cut_off_does_not_end_the_grammar(server):
+    address, script, asked = server
+    script += [words('{"tool": "deck_st'), tool("just_talk"), words('{"say": "Ja.", "show": "", "mood": "neutral"}'), chosen("just_talk"), words('{"say": "Gut.", "show": "", "mood": "neutral"}')]
+    session = h.HarnessSession("P", address=address, model="m", decide_first=True)
+    assert (await ask(session, "Eins."))[0].startswith("<say>Ja.</say>") and (await ask(session, "Zwei."))[0].startswith("<say>Gut.</say>")
+    assert all("response_format" in asked[n][0] for n in (0, 2, 3, 4)) and "response_format" not in asked[1][0]
+
+
+async def test_a_wrong_title_gets_a_second_chance_with_the_real_reason(server, monkeypatch):
+    address, script, asked = server
+    script += [chosen("start_game", name="Moonlihter"), chosen("start_game", name="Moonlighter"), words('{"say": "Läuft.", "show": "", "mood": "smug"}')]
+    session, used = h.HarnessSession("P", address=address, model="m", decide_first=True), []
+
+    async def use(name, arguments):
+        used.append(json.loads(arguments)["name"])
+        return json.dumps({"done": True} if used[-1] == "Moonlighter" else {"done": False, "reason": "no installed game is called 'Moonlihter'; closest: Moonlighter"}), ""
+    monkeypatch.setattr(session, "_use", use)
+    await ask(session, "Starte Moonlighter.")
+    assert used == ["Moonlihter", "Moonlighter"] and "closest: Moonlighter" in str(asked[1][0]["messages"])
+
+
+def test_only_installed_titles_can_be_chosen():
+    names = {b["properties"]["tool"]["const"]: b["properties"]["arguments"].get("properties", {}) for b in h.with_titles(h.GRAMMAR, ["Hades", "Celeste"])["anyOf"]}
+    assert names["start_game"]["name"]["enum"] == names["game_trouble"]["name"]["enum"] == names["show_place"]["game"]["enum"] == ["Celeste", "Hades"]
+    assert "enum" not in names["decky_plugin"]["name"] and h.with_titles(h.GRAMMAR, []) is h.GRAMMAR
+
+
+async def test_an_address_that_does_not_know_the_settings_is_asked_without_them_from_then_on(server):
+    address, script, asked = server
+    script += [(400, {}, b"unknown parameter: top_k"), chosen("just_talk"), words("<say>Gern.</say>"), chosen("just_talk"), words("<say>Gern.</say>")]
+    session = h.HarnessSession("P", address=address, model="m", decide_first=True, settings={"top_k": 20})
+    assert (await ask(session, "Danke."))[0] == (await ask(session, "Danke."))[0] == "<say>Gern.</say>"
+    assert ["top_k" in a[0] for a in asked] == [True, False, False, False, False]
+    assert all("response_format" in asked[i][0] for i in (0, 1, 3))          # choosing goes on by grammar: the settings were to blame, not the grammar
+
+
+async def test_settings_that_were_not_to_blame_are_kept(server):
+    address, script, asked = server
+    no = (400, {}, b"response_format is not supported")
+    script += [no, no, tool("just_talk"), words("<say>Gern.</say>")]
+    session = h.HarnessSession("P", address=address, model="m", decide_first=True, settings={"top_k": 20})
+    assert (await ask(session, "Danke."))[0] == "<say>Gern.</say>"
+    assert "top_k" in asked[-1][0] and "response_format" not in asked[-1][0]
+
+
+def test_which_numbers_are_misread():
+    told = '{"percent": 58, "remaining": "1 h 40 min", "draw_watts": 14.5, "temperature_celsius": 74}'
+    assert h.misread("47 Grad", told) and h.misread("85 %", told)
+    assert not any(h.misread(text, told) for text in ("74 Grad", "58 %", "1:40 h", "14,5 Watt", "rund 15 Watt", "Schritt 3", "viel zu warm"))
+
+
+async def test_a_number_that_no_tool_reported_is_not_heard_from_a_small_model(server):
+    address, script, asked = server
+    script += [words('{"say": "Es sind 47 Grad.", "show": "47 Grad", "mood": "neutral"}'), words('{"say": "Es sind 74 Grad.", "show": "74 Grad", "mood": "neutral"}')]
+    session = h.HarnessSession("P", address=address, model="m", decide_first=True)
+    said, _ = await ask(session, "Wie warm ist es?")
+    await session.close()
+    assert "74 Grad" in said and "47" not in said and h.FIGURE in json.dumps(asked[1][0]["messages"], ensure_ascii=False)
+
+
+async def test_what_was_interrupted_belongs_to_the_talk(server):
+    address, script, asked = server
+    script += [words("<say>Gut.</say>")]
+    session = h.HarnessSession("P", address=address, model="m")
+    session.interrupted("Mach das Spiel zu.", "TOJIBO reagiert nicht. Mit Gewalt beenden?")
+    await ask(session, "Nein, es ist schon zu.")
+    talk = asked[0][0]["messages"]
+    assert [m["role"] for m in talk[1:]] == ["user", "assistant", "user"] and talk[1]["content"] == "Mach das Spiel zu." and "Mit Gewalt beenden?" in talk[2]["content"]
+
+
+@pytest.mark.parametrize("question", ["Verschieb dich nach links unten.", "Und verschieb dich nach unten in die Mitte.", "Kannst du dich mal nach rechts oben schieben?", "Stell dich in die Ecke.", "Geh nach oben links.",
+                                      "Kannst du nach oben rechts gehen?", "Du bist im Weg, geh nach unten.", "Nach links unten bitte.", "Und jetzt nach rechts.", "Ab in die Ecke mit dir.", "Move yourself to the top left.", "Could you put your eyes in the bottom right corner?"])
+async def test_it_never_says_that_it_has_moved_without_moving(server, question):
+    address, script, asked = server
+    script += [words("<say>Bin schon unten links.</say><show>Unten links.</show>"), tool("change_yourself", '{"place_on_the_screen": "bottom-left"}'), words("<say>Fertig.</say>")]
+    session = h.HarnessSession("P", address=address, model="m")
+    assert await ask(session, question) == ("<say>Fertig.</say>", ["mcp__deck__change_yourself"])
+    await session.close()
+
+
+@pytest.mark.parametrize("question", ["Was ist das da oben links?", "Wo muss ich links hin?", "Danke dir.", "Der Schalter ist unten rechts."])
+def test_talk_about_a_corner_is_no_wish_to_move(question):
+    assert not h._PLACE.search(question)
+
+
+async def test_a_deed_that_was_told_and_then_written_as_text_is_done_after_all(server):
+    address, script, asked = server
+    told = "<say>Wird gemacht, Chef.</say><show>Erledigt.</show><mood>smug</mood>"
+    script += [words(told + '<invoke name="change_yourself">'), tool("change_yourself", '{"eye_color": "red"}')]
+    session = h.HarnessSession("P", address=address, model="m")
+    said, tools = await ask(session, "Und jetzt das andere.")
+    assert said.startswith(told) and said.count("<say>") == 1 and tools == ["mcp__deck__change_yourself"] and chose_without_persona(asked[1][0])
+    await session.close()
+
+
+@pytest.mark.parametrize("question,answer", [("Was ist das da links?", "<say>Eine Truhe, vermute ich.</say>"), ("Muss ich hier nach rechts?", "<say>Ich bin ratlos.</say>"), ("Was steht da rechts?", "<say>Da steht unten rechts Ausgang.</say>")])
+async def test_corners_of_a_game_may_be_talked_about(server, question, answer):
+    address, script, asked = server
+    script.append(words(answer))
+    session = h.HarnessSession("P", address=address, model="m")
+    assert await ask(session, question) == (answer, [])

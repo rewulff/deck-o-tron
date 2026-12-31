@@ -5,7 +5,7 @@
   "api_version": 1,
   "publish": {
     "tags": ["voice", "assistant"],
-    "description": "Two eyes over your game that listen while you hold a back button. Unofficial. Thinks with Claude Code, OpenAI or an address of your own.",
+    "description": "Two eyes over your game that listen while you hold a back button. Unofficial. Thinks with Claude or OpenAI (your API key) or an address of your own.",
     "image": ""
   }
 }

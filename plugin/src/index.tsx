@@ -5,7 +5,7 @@ import {
 } from "@decky/ui";
 import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useRef, useState } from "react";
-import { PHONE_SIGN_IN } from "./features";
+import { CLAUDE_CODE, PHONE_SIGN_IN } from "./features";
 import * as hands from "./hands";
 import { type Update, closeOldPage, install } from "./update";
 
@@ -17,6 +17,7 @@ type About = {
   locale?: string;
   options: Record<string, { id: string; name: string }[]>;
   sliders?: string[];
+  switches?: string[];
 };
 type Limit = { used: number; resets: number };
 type Account = { installed: boolean; signed_in: boolean; who?: string; plan?: string; limits?: Record<string, Limit> };
@@ -35,12 +36,21 @@ const getTexts = callable<[language: string], Texts>("texts");
 const setUp = callable<[language: string], void>("setup");
 const getProgress = callable<[], SetupEvent | null>("progress");
 const installClaude = callable<[], string>("install_claude");
-type Kind = "claude" | "openai" | "own";
+type Kind = "claude" | "anthropic" | "openai" | "own";
+const KINDS: Kind[] = ["anthropic", "openai", "own", ...(CLAUDE_CODE ? (["claude"] as Kind[]) : [])];
+const SMALL: Partial<Record<Kind, string>> = { anthropic: "Claude Haiku", openai: "GPT-6 Luna" };         // which one exactly is decided by which_brain.py
 type Brain = { kind: Kind; address: string; model: string; place: string; last: { kind: Kind; address: string; model: string; has_key: boolean } };
-type Wish = { kind: Kind; address: string; model: string; key: string | null };
+type Wish = { kind: Kind; address: string; model: string; key: string | null; phone?: boolean };
+type Phone = { link?: string; got?: string; problem?: string };
 const getBrain = callable<[], Brain>("brain");
 const brainModels = callable<[wish: Wish], { models?: string[]; known?: boolean; problem?: string }>("brain_models");
 const useBrain = callable<[wish: Wish], { problem?: string }>("use_brain");
+const phoneStart = callable<[kind: string], void>("phone_key_start");
+const phoneState = callable<[], Phone>("phone_key_state");
+const phoneStop = callable<[], void>("phone_key_stop");
+type Workshop = { address: string; device: string; problem?: string };
+const getWorkshop = callable<[], Workshop>("workshop");
+const connectWorkshop = callable<[typed: string], Workshop>("workshop_connect");
 type Note = { id: number; text: string; game: string | null };
 const getNotes = callable<[], Note[]>("notes");
 const forget = callable<[which: string], Note[]>("forget");
@@ -201,7 +211,7 @@ function Setup({ fresh }: { fresh: boolean }) {
               {fresh && !problem ? ui.setup : ui.setup_again}
             </ButtonItem>
           </PanelSectionRow>
-          <PanelSectionRow><Field description={ui.plugin_privacy} focusable /></PanelSectionRow>
+          <PanelSectionRow><Field description={ui.plugin_privacy.split("{place}").join(ui.brain_somebody)} focusable /></PanelSectionRow>
         </>
       )}
     </PanelSection>
@@ -253,19 +263,60 @@ function Memory({ ui }: { ui: Texts }) {
   );
 }
 
-/** Choose who thinks. The key is typed here once, goes to our program and is never sent back. */
+/** The key: with the phone, because it is long, or typed. It never comes into this page if it came from the phone, only its last letters do. */
+function Key({ ui, kind, kept, value, phone, onType, onPhone }: { ui: Texts; kind: Kind; kept: boolean; value: string; phone: Phone; onType: (key: string) => void; onPhone: (phone: Phone) => void }) {
+  const waiting = useRef(false);
+  useEffect(() => () => { waiting.current = false; }, []);
+  const begin = async () => {
+    onType("");
+    waiting.current = true;
+    await phoneStart(kind);
+    const look = async () => {
+      if (!waiting.current) return;
+      const now = await phoneState();
+      if (!waiting.current) return;
+      onPhone(now);
+      if (now.got || now.problem) waiting.current = false; else setTimeout(look, 700);
+    };
+    look();
+  };
+  return (
+    <>
+      {phone.link ? (
+        <div style={{ display: "flex", gap: "16px", alignItems: "center", margin: "8px 0" }}>
+          <div style={{ background: "#fff", padding: "10px", lineHeight: 0, borderRadius: "4px" }}><QRCodeSVG value={phone.link} size={230} level="L" /></div>
+          <div style={{ flex: 1 }}>
+            <p>{ui.phone_scan}</p>
+            <DialogButton onClick={() => { waiting.current = false; phoneStop(); onPhone({}); }}>{ui.phone_not}</DialogButton>
+          </div>
+        </div>
+      ) : (
+        <Field label={ui.brain_key} description={phone.got ? ui.brain_key_got.replace("{end}", phone.got) : phone.problem ? ui[phone.problem] ?? phone.problem : kept ? ui.brain_key_kept : ui.brain_key_hint}>
+          <DialogButton onClick={begin}>{ui.phone_enter}</DialogButton>
+        </Field>
+      )}
+      {!phone.link && !phone.got && <TextField label={ui.brain_key} bIsPassword value={value} onChange={(e) => onType(e.target.value)} />}
+    </>
+  );
+}
+
+/** Choose who thinks. The key goes to our program and is never sent back. */
 function BrainWindow({ ui, brain, closeModal, onDone }: { ui: Texts; brain: Brain; closeModal?: () => void; onDone: () => void }) {
-  const [kind, setKind] = useState<Kind>(brain.kind);
+  const [kind, setKind] = useState<Kind>(KINDS.includes(brain.kind) ? brain.kind : KINDS[0]);
   const [address, setAddress] = useState(brain.last.kind === "own" ? brain.last.address : "");
   const [key, setKey] = useState("");
-  const [model, setModel] = useState(brain.last.model);
+  const [model, setModel] = useState(brain.last.kind === "own" && brain.kind === "own" ? brain.last.model : "");
   const [models, setModels] = useState<string[]>([]);
   const [known, setKnown] = useState(false);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
-  const kept = brain.last.has_key && kind === brain.last.kind && (kind === "openai" || address === brain.last.address);
-  const wish: Wish = { kind, address, model, key: key || (kept ? null : "") };
-  const host = kind === "openai" ? "OpenAI" : address.replace(/^https?:\/\//, "").split(/[/:]/)[0] || "…";
+  const [phone, setPhone] = useState<Phone>({});
+  const [free, setFree] = useState(false);          // the choice of the model, which nobody needs with a provider that bills
+  useEffect(() => () => { phoneStop(); }, []);
+  const small = SMALL[kind];
+  const kept = brain.last.has_key && kind === brain.last.kind && (kind !== "own" || address === brain.last.address);
+  const wish: Wish = { kind, address, model, key: key || (kept ? null : ""), ...(phone.got ? { phone: true } : {}) };
+  const host = kind === "openai" ? "OpenAI" : kind === "anthropic" ? "Anthropic" : address.replace(/^https?:\/\//, "").split(/[/:]/)[0] || "…";
 
   const run = async (job: () => Promise<{ problem?: string }>) => {
     setBusy(true);
@@ -274,37 +325,49 @@ function BrainWindow({ ui, brain, closeModal, onDone }: { ui: Texts; brain: Brai
     setBusy(false);
     return !told.problem;
   };
-  const other = (next: Kind) => { setKind(next); setModels([]); setProblem(""); setKey(""); setModel(next === brain.last.kind ? brain.last.model : ""); };
+  const use = async () => { if (await run(() => useBrain(wish))) { onDone(); closeModal?.(); } };
+  // The phone says that the key has arrived, so nobody expects one more button here. A refused key leaves the window open, with the reason and the way to a new code.
+  useEffect(() => { if (phone.got && small && !free) use().then(() => { setPhone({}); }); }, [phone.got]);
+  const other = (next: Kind) => { setKind(next); setModels([]); setProblem(""); setKey(""); setModel(next === brain.last.kind && next === "own" ? brain.last.model : ""); setFree(false); setPhone({}); phoneStop(); };
   return (
     <ModalRoot onCancel={closeModal} onEscKeypress={closeModal}>
       <DialogHeader>{ui.brain_change}</DialogHeader>
       <DialogBody>
         <Field label={ui.brain_kind}>
-          <Dropdown rgOptions={(["claude", "openai", "own"] as Kind[]).map((k) => ({ data: k, label: ui[`brain_${k}`] }))} selectedOption={kind}
+          <Dropdown rgOptions={KINDS.map((k) => ({ data: k, label: ui[`brain_${k}`] }))} selectedOption={kind}
                     onChange={(o) => other(o.data)} />
         </Field>
         {kind === "own" && <TextField label={ui.brain_address} description={ui.brain_address_hint} value={address} onChange={(e) => { setAddress(e.target.value); setModels([]); }} />}
         {kind !== "claude" && (
           <>
-            <TextField label={ui.brain_key} description={kept ? ui.brain_key_kept : ui.brain_key_hint} bIsPassword value={key} onChange={(e) => setKey(e.target.value)} />
-            <TextField label={ui.brain_model} value={model} onChange={(e) => setModel(e.target.value)} />
-            {models.length > 0 && (
-              <Field label={known ? ui.brain_known : ui.brain_found} childrenLayout="below">
-                <Dropdown rgOptions={models.map((m) => ({ data: m, label: m }))} selectedOption={model} onChange={(o) => setModel(o.data)} />
+            <Key key={kind} ui={ui} kind={kind} kept={kept} value={key} phone={phone} onType={setKey} onPhone={setPhone} />
+            {small && !free ? (
+              <Field label={ui.brain_model} description={(kind === "openai" ? ui.brain_untried : ui.brain_small).replace("{model}", small)}>
+                <DialogButton onClick={() => setFree(true)}>{ui.brain_other}</DialogButton>
               </Field>
+            ) : (
+              <>
+                {small && <p style={{ color: "#ff8a3d" }}>{ui.brain_dear.replace("{model}", SMALL.anthropic!)}</p>}
+                <TextField label={ui.brain_model} value={model} onChange={(e) => setModel(e.target.value)} />
+                {models.length > 0 && (
+                  <Field label={known ? ui.brain_known : ui.brain_found} childrenLayout="below">
+                    <Dropdown rgOptions={models.map((m) => ({ data: m, label: m }))} selectedOption={model} onChange={(o) => setModel(o.data)} />
+                  </Field>
+                )}
+                <DialogButton disabled={busy || (kind === "own" && !address.trim())} onClick={() => run(async () => {
+                  const told = await brainModels(wish);
+                  if (told.models) { setModels(told.models); setKnown(!!told.known); if (!model.trim()) setModel(told.models[0] ?? ""); }
+                  return told;
+                })}>{ui.brain_look}</DialogButton>
+              </>
             )}
-            <DialogButton disabled={busy || (kind === "own" && !address.trim())} onClick={() => run(async () => {
-              const told = await brainModels(wish);
-              if (told.models) { setModels(told.models); setKnown(!!told.known); if (!model.trim()) setModel(told.models[0] ?? ""); }
-              return told;
-            })}>{ui.brain_look}</DialogButton>
             <p style={{ fontSize: "13px" }}>{ui.brain_what.replace("{where}", host)}</p>
           </>
         )}
         {problem && <p style={{ color: "#ff8a3d" }}>{problem}</p>}
         <Focusable style={{ display: "flex", gap: "10px", marginTop: "12px" }}>
-          <DialogButton disabled={busy || (kind !== "claude" && !model.trim())}
-                        onClick={async () => { if (await run(() => useBrain(wish))) { onDone(); closeModal?.(); } }}>{ui.brain_use}</DialogButton>
+          <DialogButton disabled={busy || (kind === "own" && !model.trim()) || (small !== undefined && !key.trim() && !kept && !phone.got)}
+                        onClick={use}>{ui.brain_use}</DialogButton>
           <DialogButton onClick={closeModal}>{ui.close}</DialogButton>
         </Focusable>
       </DialogBody>
@@ -312,15 +375,59 @@ function BrainWindow({ ui, brain, closeModal, onDone }: { ui: Texts; brain: Brai
   );
 }
 
+/** Type address and code of the computer that gets the record. */
+function WorkshopWindow({ ui, closeModal, onDone }: { ui: Texts; closeModal?: () => void; onDone: () => void }) {
+  const [typed, setTyped] = useState("");
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <ModalRoot onCancel={closeModal} onEscKeypress={closeModal}>
+      <DialogHeader>{ui.workshop}</DialogHeader>
+      <DialogBody>
+        <TextField label={ui.workshop_field} description={ui.workshop_hint} value={typed} onChange={(e) => setTyped(e.target.value)} />
+        {problem && <p style={{ color: "#ff8a3d" }}>{ui[problem] ?? problem}</p>}
+        <Focusable style={{ display: "flex", gap: "10px", marginTop: "12px" }}>
+          <DialogButton disabled={busy || !typed.trim()} onClick={async () => {
+            setBusy(true);
+            const told = await connectWorkshop(typed);
+            setBusy(false);
+            setProblem(told.problem ?? "");
+            if (!told.problem) { onDone(); closeModal?.(); }
+          }}>{ui.workshop_connect}</DialogButton>
+          <DialogButton onClick={closeModal}>{ui.close}</DialogButton>
+        </Focusable>
+      </DialogBody>
+    </ModalRoot>
+  );
+}
+
+/** Only in the developer mode: where the record goes. */
+function WorkshopPanel({ ui, onChange }: { ui: Texts; onChange: () => void }) {
+  const [now, setNow] = useState<Workshop>();
+  const refresh = () => { getWorkshop().then(setNow); onChange(); };
+  useEffect(() => { getWorkshop().then(setNow); }, []);
+  if (!now || !ui.workshop) return null;
+  return (
+    <PanelSection title={ui.workshop}>
+      <PanelSectionRow><Field label={now.address || ui.workshop_none} description={now.address ? ui.workshop_on.replace("{device}", now.device) : undefined} focusable /></PanelSectionRow>
+      <PanelSectionRow>
+        <ButtonItem layout="below" onClick={() => (now.address ? connectWorkshop("").then(refresh) : showModal(<WorkshopWindow ui={ui} onDone={refresh} />))}>
+          {now.address ? ui.workshop_leave : ui.workshop_connect}
+        </ButtonItem>
+      </PanelSectionRow>
+    </PanelSection>
+  );
+}
+
 /** Which version runs, whether there is a newer one, and the button for either. */
 function Version({ ui, update, check }: { ui: Texts; update: Update; check: () => Promise<void> }) {
   const [asking, setAsking] = useState(false);
   const [asked, setAsked] = useState(false);
-  const said = !asked || asking ? "" : update.reached ? ui.update_none : ui.update_unreached;
+  const said = !asked || asking ? "" : update.reached ? ui.update_none : update.from ? ui.workshop_unreached : ui.update_unreached;
   return (
     <PanelSection title={ui.update}>
       <PanelSectionRow>
-        <Field label={`Version ${update.installed}`} focusable
+        <Field label={`Version ${update.installed}${update.from ? ` · ${update.from}` : ""}`} focusable
                description={update.new ? ui.update_new?.replace("{version}", update.new.version) : said || undefined} />
       </PanelSectionRow>
       <PanelSectionRow>
@@ -363,6 +470,8 @@ function Setting({ name, about, set }: { name: string; about: About; set: (value
       />
     );
   }
+  if (about.switches?.includes(name))
+    return <ToggleField label={label} description={about.ui[`setting_${name}_what`]} checked={value === "on"} onChange={(on) => { setValue(on ? "on" : "off"); set(on ? "on" : "off"); }} />;
   return (
     <DropdownItem
       label={label}
@@ -406,9 +515,22 @@ function Content() {
 
   const { ui, settings, options } = about;
   const on = state === "awake" || state === "waking";
-  const claude_thinks = !brain || brain.kind === "claude";
+  const nobody = brain !== undefined && !KINDS.includes(brain.kind);         // nothing chosen yet
+  const claude_thinks = CLAUDE_CODE && (!brain || brain.kind === "claude");
   const signedOut = claude_thinks && account !== undefined && !account.signed_in;
   const version = update && <Version ui={ui} update={update} check={() => checkUpdate(true)} />;
+  const brains = brain && ui.brain_title && (
+      <PanelSection title={ui.brain_title}>
+        <PanelSectionRow>
+          <Field label={nobody ? ui.brain_none : ui[`brain_${brain.kind}`]} focusable
+                 description={claude_thinks || nobody ? undefined : ui.brain_now.replace("{model}", brain.model)} />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={() => showModal(<BrainWindow ui={ui} brain={brain} onDone={refreshBrain} />)}>{nobody ? ui.brain_choose : ui.brain_change}</ButtonItem>
+        </PanelSectionRow>
+        {!claude_thinks && !nobody && <PanelSectionRow><Field description={ui.plugin_privacy} focusable /></PanelSectionRow>}
+      </PanelSection>
+    );
   return (
     <>
       {update?.new && version /* a new version stands first, else this is the last thing in the menu */}
@@ -416,9 +538,9 @@ function Content() {
         <PanelSectionRow>
           <ToggleField
             label={ui[`plugin_${state}`]}
-            description={state === "awake" ? ui.plugin_talk.replace("{button}", settings.button) : signedOut ? ui.plugin_first : undefined}
+            description={state === "awake" ? ui.plugin_talk.replace("{button}", settings.button) : nobody ? ui.brain_first : signedOut ? ui.plugin_first : undefined}
             checked={on}
-            disabled={busy || (signedOut && !on)}
+            disabled={busy || ((signedOut || nobody) && !on)}
             onChange={async (wanted) => {
               switching.current = true;
               setBusy(true);
@@ -438,6 +560,7 @@ function Content() {
           </PanelSectionRow>
         )}
       </PanelSection>
+      {nobody && brains /* without one nothing else matters */}
       <PanelSection title={ui.plugin_settings}>
         {/* whatever the program offers, so that new settings need no new plugin */}
         {Object.keys(options).map((name) => (
@@ -446,19 +569,9 @@ function Content() {
           </PanelSectionRow>
         ))}
       </PanelSection>
+      {settings.trace === "on" && <WorkshopPanel ui={ui} onChange={() => checkUpdate(false)} />}
       <Memory ui={ui} />
-      {brain && ui.brain_title && (
-        <PanelSection title={ui.brain_title}>
-          <PanelSectionRow>
-            <Field label={ui[`brain_${brain.kind}`]} focusable
-                   description={claude_thinks ? undefined : ui.brain_now.replace("{model}", brain.model)} />
-          </PanelSectionRow>
-          <PanelSectionRow>
-            <ButtonItem layout="below" onClick={() => showModal(<BrainWindow ui={ui} brain={brain} onDone={refreshBrain} />)}>{ui.brain_change}</ButtonItem>
-          </PanelSectionRow>
-          {!claude_thinks && <PanelSectionRow><Field description={ui.plugin_privacy} focusable /></PanelSectionRow>}
-        </PanelSection>
-      )}
+      {!nobody && brains}
       {account && claude_thinks && (
         <PanelSection title={ui.account}>
           <PanelSectionRow>

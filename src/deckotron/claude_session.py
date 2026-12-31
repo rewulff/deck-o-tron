@@ -38,11 +38,12 @@ DRAIN_TIMEOUT_S = 3
 
 
 class BrainError(RuntimeError):
-    pass
+    hint = "brain"          # the text in the locale file that says it to the user
 
 
 class ModelGone(BrainError):
     """Neither our model nor one of the others can be used with this account and this version of the CLI."""
+    hint = "model"
 
 
 class ForbiddenTools(BrainError):

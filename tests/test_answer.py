@@ -128,6 +128,14 @@ def test_two_sentences(text, want):
     ("**Wichtig**: `ja`", "Wichtig: ja"),
     ("Um 18:30 Uhr.", "Um 18 Uhr 30."),
     ("Schon gut.", "Schon gut."),
+    ("Der Code ist 4711.", "Der Code ist 4, 7, 1, 1."),
+    ("The code: 0711", "The code: 0, 7, 1, 1"),
+    ("4711.", "4, 7, 1, 1."),
+    ("90210; you need me.", "9, 0, 2, 1, 0; you need me."),
+    ("2077 Spieler.", "2077 Spieler."),
+    ("Cyberpunk 2077 läuft.", "Cyberpunk 2077 läuft."),
+    ("Noch 1 h 40 min.", "Noch eine Stunde 40."),
+    ("52 min gespielt.", "52 Minuten gespielt."),
 ])
 def test_for_the_ear(text, want):
     assert for_the_ear(text) == want
@@ -148,3 +156,16 @@ def test_english_names_are_written_the_way_the_german_voice_has_to_read_them():
 ])
 def test_for_the_english_ear(text, want):
     assert for_the_ear(text, "en") == want
+
+
+@pytest.mark.parametrize("text,want", [
+    ("Der Code ist 4711 934172931bxyd. Ich vergesse nichts.", "Der Code ist 4, 7, 1, 1, 9, 3, 4, 1, 7, 2, 9, 3, 1, b, x, y, d. Ich vergesse nichts."),
+    ("Notiert: 93147347912193.", "Notiert: 9, 3, 1, 4, 7, 3, 4, 7, 9, 1, 2, 1, 9, 3."),
+    ("Der Code ist 12-A7.", "Der Code ist 1, 2, A, 7."),
+    ("40Hz in Escape Simulator 2, der Code steht links.", "40 Hertz in Escape Simulator 2, der Code steht links."),
+    ("Der Code steht auf dem Schild, 720p reicht, 1280x800 auch.", "Der Code steht auf dem Schild, 720p reicht, 1280x800 auch."),
+    ("Die RTX4070 kostet viel.", "Die RTX4070 kostet viel."),
+    ("Die Zusatzoption 1080p kostet 1500 Punkte.", "Die Zusatzoption 1080p kostet 1500 Punkte."),
+])
+def test_codes_are_read_out_whole_and_nothing_else_is(text, want):
+    assert for_the_ear(text) == want

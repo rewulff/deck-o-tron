@@ -7,6 +7,7 @@ import os
 import signal
 import sys
 import tempfile
+from contextlib import contextmanager
 from dataclasses import asdict
 from functools import partial
 from pathlib import Path
@@ -18,11 +19,12 @@ RUNTIME, LIMITS, NOTES = Path("runtime"), "limits.json", "notes.json"
 
 
 async def run(args) -> None:
-    from . import which_brain
+    from . import small, trace, which_brain, workshop
     from .account import note_limits
     from .brain import Brain, listen
     from .claude_session import BrainError, ClaudeSession
-    from .companion import Companion, system_prompt
+    from .claude_api import ClaudeApiSession
+    from .companion import Choice, Companion, load, system_prompt
     from .deck_tools import deck_status
     from .deck import hang, status
     from .deck.look import Screen
@@ -39,13 +41,21 @@ async def run(args) -> None:
     ears = await asyncio.to_thread(Ears, args.ears or args.runtime / "models" / EARS, games)
     memory, screen = Memory(args.runtime / NOTES), Screen() if status.is_deck() else NoScreen()
     which = which_brain.load(args.runtime)
+    trace.start(args.runtime, on=(load(args.runtime / "settings.json") or Choice()).trace == "on")
+    logging.getLogger().addHandler(trace.Warnings())
+    workshop.start(args.runtime, trace.is_on)
+    trace.note("start", version=version(), brain=which.kind, place=which.place, model=which.model or args.model, python=sys.version.split()[0], system=status.system() if status.is_deck() else sys.platform, games=len(games))
 
     def think(locale: dict):
         """A new conversation with the chosen brain."""
         more = {"earlier": locale["earlier"], "reminder": locale["reminder"], "hub": str(hub), "notes": lambda: memory.for_the_model(screen.game(), locale["notes"])}
         if which.kind == "claude":
             return ClaudeSession(system_prompt(locale, games), model=args.model, on_limits=partial(note_limits, args.runtime / LIMITS), **more)
-        return HarnessSession(system_prompt(locale, games), address=which.address, model=which.model, key_file=which_brain.key_file(args.runtime, which.address),
+        little = small.is_small(which.model)            # then it chooses first and talks afterwards, with short instructions
+        if which.kind == "anthropic":
+            return ClaudeApiSession(system_prompt(locale, games), address=which.address, model=which.model, key_file=which_brain.key_file(args.runtime, which.address),
+                                    unknown=locale["ui"]["unknown"], unchanged=locale["ui"]["notes_unchanged"], **more)
+        return HarnessSession(system_prompt(locale, games, small=little), decide_first=little, games=games if little else (), settings=small.settings(which.model), address=which.address, model=which.model, key_file=which_brain.key_file(args.runtime, which.address),
                               unknown=locale["ui"]["unknown"], unchanged=locale["ui"]["notes_unchanged"], **more)
     companion = Companion(think, ears.transcribe, lambda name, speed: Piper(args.runtime / "voices" / f"{name}.onnx", args.runtime / PIPER, speed),
                           args.runtime / "settings.json", which.place)
@@ -67,6 +77,12 @@ async def run(args) -> None:
         sys.exit(f"the brain does not work: {exc}")
     finally:
         await companion.close()
+
+
+def version() -> str:
+    """Of the program that the plugin has unpacked; a copy for development has none."""
+    file = Path(__file__).resolve().parents[2] / "VERSION"
+    return file.read_text().strip() if file.is_file() else "development"
 
 
 def change_settings(runtime: Path, changes: list[str]) -> int:
@@ -98,6 +114,20 @@ def show(runtime: Path) -> int:
     return 0
 
 
+@contextmanager
+def _key(runtime: Path, address: str, key: str | None):
+    """A file with the key that was typed, or the one that is kept, or None."""
+    from .which_brain import key_file
+    if key is None:
+        yield key_file(runtime, address)
+        return
+    runtime.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=runtime) as folder:        # only its owner can look into it
+        file = Path(folder) / "key"
+        file.write_text(key.strip())
+        yield file if key.strip() else None
+
+
 def choose_brain(runtime: Path, changes: list[str]) -> int:
     """Without changes: which brain thinks, as JSON, never the key. "try" lists the models of what comes in as JSON, "use" keeps it. Both read one
     line from stdin: {"kind", "address", "model", "key" (null: the one that is kept)}, so that a key is never part of a command line."""
@@ -113,16 +143,14 @@ def choose_brain(runtime: Path, changes: list[str]) -> int:
         if changes == ["use"]:
             if which.kind != "claude" and not which.model:
                 raise ValueError("brain_no_model")
+            if which.kind in w.SUGGESTED:           # a wrong key is told now, not with the first question
+                with _key(runtime, which.address, key) as file:
+                    w.models(which, file)
             w.save(runtime, which, key)
             print("{}")
             return 0
-        if key is None:
-            print(json.dumps({"models": w.models(which, w.key_file(runtime, which.address))}))
-            return 0
-        with tempfile.TemporaryDirectory(dir=runtime) as folder:        # only its owner can look into it
-            file = Path(folder) / "key"
-            file.write_text(key)
-            print(json.dumps({"models": w.models(which, file if key.strip() else None)}))
+        with _key(runtime, which.address, key) as file:
+            print(json.dumps({"models": w.models(which, file)}))
         return 0
     except ValueError as no:
         why = str(no)
@@ -131,6 +159,23 @@ def choose_brain(runtime: Path, changes: list[str]) -> int:
             return 0
         print(json.dumps({"problem": why if why.startswith("brain_") else "brain_no_list"}))
         return 0
+
+
+def ask_workshop(runtime: Path, changes: list[str]) -> int:
+    """The computer of the developer mode, as JSON, never its code. "connect" reads address and code from stdin, an empty line ends the connection; "latest" asks what it offers."""
+    from . import workshop
+    told = {}
+    try:
+        if changes == ["connect"]:
+            workshop.connect(runtime, sys.stdin.readline())
+        kept = workshop.stored(runtime)
+        told = {"address": kept.get("address", "").removeprefix("http://"), "device": kept.get("device", "")}
+        if changes == ["latest"] and kept:
+            told["new"] = workshop.latest(kept)
+    except ValueError as no:
+        told["problem"] = str(no) if str(no).startswith("workshop_") else "workshop_bad_address"
+    print(json.dumps(told))
+    return 0
 
 
 def main() -> None:
@@ -142,11 +187,14 @@ def main() -> None:
                "'install-claude' runs Anthropic's official installer for Claude Code, unchanged, in the home directory. "
                "'logout' signs Claude Code out on this device, for every program that uses it here. "
                "'notes' shows what it was asked to remember, 'forget' removes some of it from runtime/notes.json for good. "
+               "'phone-key' opens a page in the home network for five minutes, to enter a key with the phone. "
+               "'workshop' shows which computer in the home network gets the record of the developer mode and offers new versions, 'workshop connect' reads its address and code. "
+               "'trace' shows what the developer mode has recorded, 'set trace=on' switches it on. "
                "'tour' lets the running brain show what it can do. "
                "'set' changes runtime/settings.json, as the side panel does; a running brain follows it. "
                "No Steam Deck is contacted.")
-    parser.add_argument("action", nargs="?", choices=("run", "setup", "set", "describe", "account", "login", "logout", "tour", "install-claude", "notes", "forget", "brain"), default="run")
-    parser.add_argument("changes", nargs="*", metavar="name=value", help="for 'set': language, color, position, button; alone it shows the choices. For 'forget': numbers of notes, or 'all'")
+    parser.add_argument("action", nargs="?", choices=("run", "setup", "set", "describe", "account", "login", "logout", "tour", "install-claude", "notes", "forget", "brain", "trace", "phone-key", "workshop"), default="run")
+    parser.add_argument("changes", nargs="*", metavar="name=value", help="for 'set': language, color, position, button; alone it shows the choices. For 'forget': numbers of notes, or 'all'. For 'trace': how many of the last questions")
     parser.add_argument("--json", action="store_true", help="for 'setup': progress as JSON lines, for the Decky plugin")
     parser.add_argument("--port", type=int, default=8770)
     parser.add_argument("--model", default=MODEL, help=f"claude model, by name or alias (default: {MODEL}; if it is gone, the CLI takes another)")
@@ -159,6 +207,13 @@ def main() -> None:
         sys.exit(setup(args.runtime, everything(), as_json if args.json else printed))
     if args.action == "set":
         sys.exit(change_settings(args.runtime, args.changes))
+    if args.action == "workshop":
+        sys.exit(ask_workshop(args.runtime, args.changes))
+    if args.action == "phone-key":
+        from .companion import LOCALES, Choice, load
+        from .phone_key import receive
+        language = (load(args.runtime / "settings.json") or Choice()).language
+        sys.exit(receive(args.changes[0] if args.changes else "own", LOCALES[language]["ui"], language))
     if args.action == "brain":
         sys.exit(choose_brain(args.runtime, args.changes))
     if args.action in ("notes", "forget"):
@@ -169,6 +224,10 @@ def main() -> None:
                 parser.error("'forget' takes the numbers of notes, or 'all'")
             memory.forget(None if args.changes == ["all"] else [int(c) for c in args.changes])
         print(json.dumps(memory.notes(), ensure_ascii=False))
+        return
+    if args.action == "trace":
+        from .trace import readable
+        print(readable(args.runtime, int(args.changes[0]) if args.changes and args.changes[0].isdigit() else 10))
         return
     if args.action == "describe":
         sys.exit(show(args.runtime))

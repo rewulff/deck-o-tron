@@ -62,7 +62,9 @@ function setting(key: Key): any {
 export async function read(): Promise<Performance> {
   const perf = store();
   await until(() => perf.nCurrentGameID !== undefined);
-  const id = String(perf.nCurrentGameID ?? STEAM_UI);
+  // The performance store goes on naming a game for a while after it was closed; Steam's list of running games does not.
+  const runs = steam.SteamUIStore?.RunningApps;
+  const id = Array.isArray(runs) && runs.length === 0 ? STEAM_UI : String(perf.nCurrentGameID ?? STEAM_UI);
   const name = steam.appStore?.GetAppOverviewByGameID?.(id)?.display_name;
   return {
     game: id === STEAM_UI ? null : name ?? `game ${id}`,

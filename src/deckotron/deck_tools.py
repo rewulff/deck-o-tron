@@ -19,6 +19,9 @@ from deckotron.mate import FRAME_RATES, GUIDE, WATTS, Refused, ask_hub, find_gam
 
 FIXTURE = Path(__file__).with_name("deck_fixture.json")
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+# Names that say what they are: asked for blue eyes, a small model set "eyes" as well, which is how long they stay.
+SAID = {"color": "eye_color", "bubble": "seconds_the_bubble_stays", "eyes": "seconds_the_eyes_stay_visible", "battery": "battery_alert_at_percent", "position": "place_on_the_screen"}
+MEANT = {said: name for name, said in SAID.items()}
 TOOLS = [{
     "name": "deck_status",
     "description": "Current facts about the Steam Deck: battery and remaining time, power draw, temperature, "
@@ -74,7 +77,7 @@ TOOLS = [{
                    "on the screen, volume of your voice in percent or 'louder'/'quieter', seconds the bubble "
                    "and the eyes stay, percent of battery at which you speak up. Only what was asked for. Not the volume or brightness of the Deck.",
     "inputSchema": {"type": "object", "additionalProperties": False, "minProperties": 1, "properties": {
-        name: {"type": "string", "enum": [*OPTIONS[name], *(("louder", "quieter") if name == "volume" else ())]} for name in BY_VOICE}},
+        SAID.get(name, name): {"type": "string", "enum": [*OPTIONS[name], *(("louder", "quieter") if name == "volume" else ())]} for name in BY_VOICE}},
     "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
 }, {
     "name": "storage_report",
@@ -169,7 +172,7 @@ def call(name: str, arguments: dict) -> dict:
     if name == "decky_plugin":
         return ask_hub({"do": "decky_plugin", "name": arguments.get("name"), "remedy": arguments.get("remedy")})
     if name == "change_yourself":
-        return ask_hub({"do": "adjust", **{key: value for key, value in arguments.items() if key in BY_VOICE}})
+        return ask_hub({"do": "adjust", **{MEANT.get(key, key): value for key, value in arguments.items() if MEANT.get(key, key) in BY_VOICE}})
     if name == "storage_report":
         return status.storage() if status.is_deck() else json.loads(FIXTURE.with_name("storage_fixture.json").read_text(encoding="utf-8"))
     if name == "game_trouble":

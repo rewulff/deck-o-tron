@@ -568,3 +568,40 @@ async def test_frame_generation_is_really_switched_off(tmp_path, monkeypatch):
     assert during == ["DISABLE_LSFGVK=1 %command%"] and hands.options[1145360] == "~/.lsfg %command%"
     result = await mate.answer({"do": "launch_options", "name": "Hades", "action": "remove"})
     assert hands.options[1145360] == "DISABLE_LSFGVK=1 %command%" and "lsfg" in result["now"] and all("LSFG-VK" in asked for asked in user.asked)
+
+
+async def test_a_game_that_closes_slowly_ends_the_question_about_force(monkeypatch):
+    monkeypatch.setattr(m, "STOP_WAIT_S", 1)
+    hands, asked, forced = m.PretendHands(), [], []
+    do = hands.do
+
+    async def slow(action, **values):
+        if action == "stop":
+            forced.append(values.get("force", False))
+            return dict(hands.state)
+        return await do(action, **values)
+    hands.do = slow
+
+    async def confirm(text):
+        asked.append(text)
+        if len(asked) == 2:
+            asyncio.get_running_loop().call_later(0.3, hands.state.update, {"game": None})
+            await asyncio.sleep(30)          # nobody answers
+        return True
+    result = await m.Mate(confirm, lambda: UI, hands).answer({"do": "stop_game"})
+    assert result["done"] is True and "closed" in result["now"] and len(asked) == 2 and forced == [False]
+
+
+async def test_a_closed_game_is_closed_even_if_steam_goes_on_naming_it(monkeypatch):
+    monkeypatch.setattr(m, "STOP_WAIT_S", 2)
+    there, hands, user = {1145360: "Hades"}, m.PretendHands(), User(True, True)
+    do = hands.do
+
+    async def stale(action, **values):
+        if action == "stop":
+            there.clear()                   # the game goes, Steam's word for it stays
+            return dict(hands.state)
+        return await do(action, **values)
+    hands.do = stale
+    result = await m.Mate(user.confirm, lambda: UI, hands, lambda: LIBRARY, running=lambda: dict(there)).answer({"do": "stop_game"})
+    assert result == {"done": True, "now": "Hades was closed"} and len(user.asked) == 1 and hands.state["game"] == "Hades"

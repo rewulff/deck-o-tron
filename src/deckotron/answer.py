@@ -65,6 +65,11 @@ class AnswerParser:
     def wellformed(self) -> bool:
         return self._clean and not self._inside and {"say", "show"} <= self._closed
 
+    @property
+    def so_far(self) -> str:
+        """What the user has seen or heard until now, without tags."""
+        return (self._text["show"] or self._text["say"]).strip()
+
     def feed(self, chunk: str) -> list[Event]:
         self.raw += chunk
         self._buffer += chunk
@@ -138,7 +143,7 @@ class AnswerParser:
 
 def _table(units: dict[str, str], hours, clock, comma: str | None) -> list:
     table = [(re.compile(r"[*_`#]+"), ""),
-             (re.compile(r"\b(\d+):(\d\d)\s*h\b"), hours),
+             (re.compile(r"\b(\d+)(?::|\s*h\s*)(\d\d?)\s*(?:h|min)\b"), hours),
              *([(re.compile(r"\b(\d+):(\d\d)\s*Uhr\b"), clock)] if clock else []),
              *([(re.compile(r"(\d),(\d)"), rf"\1 {comma} \2")] if comma else []),
              (re.compile(r"(\d)\s*°\s*C?\b"), rf"\1 {units['°']}"),
@@ -162,15 +167,27 @@ _NAMES = [(re.compile(rf"\b{name}\b", re.I), sound) for name, sound in {
 
 # Units the engines spell out letter by letter. Plain integers are left to the engine.
 _EAR = {
-    "de": _table({"°": "Grad", "%": "Prozent", "Hz": "Hertz", "GB": "Gigabyte", "W": "Watt", "fps": "Bilder pro Sekunde"},
+    "de": _table({"°": "Grad", "%": "Prozent", "Hz": "Hertz", "GB": "Gigabyte", "W": "Watt", "fps": "Bilder pro Sekunde", "min": "Minuten", "h": "Stunden"},
                  _german_hours, lambda m: f"{int(m[1])} Uhr" + (f" {int(m[2])}" if int(m[2]) else ""), "Komma") + _NAMES,
-    "en": _table({"°": "degrees", "%": "percent", "Hz": "hertz", "GB": "gigabytes", "W": "watts", "fps": "frames per second"},
+    "en": _table({"°": "degrees", "%": "percent", "Hz": "hertz", "GB": "gigabytes", "W": "watts", "fps": "frames per second", "min": "minutes", "h": "hours"},
                  _english_hours, None, None),
 }
 
 
+_CODE = re.compile(r"\b(codes?|pin|kombination|combination|passw[oö]rt\w*|password|zahlenschloss|geheimzahl)\b", re.I)
+
+
+_MIXED = re.compile(r"\b(?!\d+x\d+\b)(?!\d+(?:Hz|GB|MB|TB|kB|fps|min|ms|p|x|h|s|W|D|K)\b)(?=[A-Za-z-]*\d)(?=[\d-]*[A-Za-z])[A-Za-z\d]+(?:-[A-Za-z\d]*\d[A-Za-z\d]*)*\b", re.I)          # letters and digits in one word: "9341bxyd"
+_LONG = re.compile(r"\b\d{7,}\b|\b(?=[a-z]*\d)(?=\d*[a-z])(?=(?:[a-z]*\d){5})[a-z\d]{6,}\b", re.I)         # nothing else looks like this
+
+
 def for_the_ear(text: str, language: str = "de") -> str:
-    """Safety net behind the prompt: units and times in words, no markdown."""
+    """Safety net behind the prompt: units and times in words, codes digit by digit, no markdown."""
+    text = re.sub(r"^\W*\d{4,}(?=\s*([.;!]|$))(?![.]\d)", lambda m: ", ".join(re.sub(r"\D", "", m[0])), text)          # a number alone is the answer to "what was the code?"
+    if _CODE.search(text) or _LONG.search(text):
+        text = _MIXED.sub(lambda m: ", ".join(m[0].replace("-", "")), text)
+        text = re.sub(r"(?<![\w.,:])\d{3,}(?![\w:]|[.,]\d)(?!\s*(%|°|[A-Za-z]+/))", lambda m: ", ".join(m[0]), text)
+        text = re.sub(r"(, \w) (?=\w, )", r"\1, ", text)           # two parts of one code
     for pattern, replacement in _EAR[language]:
         text = pattern.sub(replacement, text)
     return re.sub(r"\s+", " ", text).strip()

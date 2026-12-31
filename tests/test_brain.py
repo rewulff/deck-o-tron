@@ -492,3 +492,36 @@ async def test_a_new_colour_is_seen_during_the_answer_and_does_not_end_it(body, 
     got = await body.until("done")
     assert kinds(got).index("settings") < kinds(got).index("show") and "busy" not in kinds(got) and next(m for m in got if m["type"] == "settings")["settings"]["color"] == "blue"
     assert rig[3].choice.color == "blue" and rig[1].changed == {"color": {"before": "red", "now": "blue"}}
+
+
+async def test_the_developer_mode_records_a_question_from_ear_to_mouth(body, tmp_path):
+    from deckotron import trace
+    trace.start(tmp_path, on=True)
+    try:
+        await body.say("Hallo")
+        await body.until("done")
+    finally:
+        trace.switch(False)
+    said = [json.loads(line) for line in next((tmp_path / "trace").glob("*.jsonl")).read_text().splitlines()]
+    assert [entry["what"] for entry in said] == ["heard", "answer"] and said[0]["text"] == "Hallo" and "<say>" in said[1]["text"] and "first_audio" in said[1]["ms"]
+
+
+@pytest.mark.parametrize("asks", [True, False])
+async def test_talking_over_an_answer_leaves_it_in_the_memory_of_the_brain(body, rig, asks):
+    brain, told = rig[1].brain, []
+
+    class Slow(Model):
+        async def ask(self, text):
+            yield Text("<say>Eins.</say><show>Erst mal so</show>")
+            if asks:
+                await asyncio.shield(asyncio.create_task(brain.confirm("Wirklich?")))          # asked by a tool, which runs beside the answer
+            await asyncio.sleep(30)
+
+        def interrupted(self, text, shown):
+            told.append((text, shown))
+    rig[3].session = Slow()
+    await body.say("Hallo")
+    await body.until("ask" if asks else "show")
+    await body.ws.send(json.dumps({"type": "press", "turn": 2}))
+    await body.until("state", state="listening", turn=2)
+    assert told == [("Hallo", "Wirklich?" if asks else "Erst mal so")]

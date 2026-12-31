@@ -1,0 +1,76 @@
+{
+ "_": "Settings for small models, sent with every request. Start: what the makers recommend without thinking (model cards, read on 2026-12-30). Changed after our own comparison: Qwen3.5 and Bonsai 2 without the presence penalty of 1.5, which broke our form of answer (22 and 44 % of the answers) and mixes languages; Bonsai 2 at 0.3 instead of 0.7. \"choose\": on top whenever the form of the answer is fixed or a tool has to be chosen, which is nearly always; that is how the models were measured on 2026-12-31. null takes a field of the harness out; \"system\" is a line the maker wants in front of the instructions. The key is a part of the model's name, small letters and digits only. Marlin is made to think, at most 512 tokens (the server's option --reasoning-budget).",
+ "qwen35": {
+  "temperature": 0.7,
+  "top_p": 0.8,
+  "top_k": 20,
+  "min_p": 0.0,
+  "presence_penalty": 0.0,
+  "repetition_penalty": 1.0,
+  "choose": {
+   "temperature": 0.1
+  }
+ },
+ "bonsai2": {
+  "temperature": 0.3,
+  "top_p": 0.8,
+  "top_k": 20,
+  "min_p": 0.0,
+  "presence_penalty": 0.0,
+  "repetition_penalty": 1.0,
+  "choose": {
+   "temperature": 0.1
+  }
+ },
+ "gemma4": {
+  "temperature": 1.0,
+  "top_p": 0.95,
+  "top_k": 64,
+  "choose": {
+   "temperature": 0.1
+  }
+ },
+ "bolt": {
+  "temperature": 1.0,
+  "top_p": 0.95,
+  "chat_template_kwargs": {
+   "enable_thinking": false,
+   "conversational_mode": true
+  },
+  "choose": {
+   "temperature": 0.1,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   }
+  }
+ },
+ "lfm3": {
+  "temperature": 0.1,
+  "top_p": 1.0,
+  "top_k": 50,
+  "min_p": 0.0,
+  "repetition_penalty": 1.1
+ },
+ "minicpm5": {
+  "temperature": 1.0,
+  "top_p": 0.95,
+  "min_p": 0.0,
+  "choose": {
+   "temperature": 0.1
+  }
+ },
+ "ministral": {
+  "temperature": 0.05
+ },
+ "marlin": {
+  "temperature": 0.3,
+  "top_p": 0.9,
+  "repeat_penalty": 1.05,
+  "chat_template_kwargs": {
+   "enable_thinking": true
+  },
+  "thinking": null,
+  "reasoning_effort": null,
+  "system": "Think concisely and directly inside <think>. Give a clear final answer."
+ }
+}

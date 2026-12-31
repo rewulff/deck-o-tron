@@ -3,7 +3,7 @@
 import { Navigation } from "@decky/ui";
 
 export type Release = { version: string; url: string; sha256: string };
-export type Update = { installed: string; reached: boolean; new: Release | null };
+export type Update = { installed: string; reached: boolean; new: Release | null; from?: string };         // from: a computer of the developer mode instead of GitHub
 
 const PAGE = "https://github.com/rewulff/deck-o-tron/releases/latest";
 const UPDATE = 2;       // Decky's PluginInstallType

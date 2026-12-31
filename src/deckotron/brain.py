@@ -21,10 +21,9 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from . import dialog as d
-from . import protocol
+from . import protocol, trace
 from .answer import AnswerParser, Mood, Say, Show, for_the_ear
-from .claude_session import BrainError, Done, ModelGone, Text, ToolUse
-from .harness import Unreached
+from .claude_session import BrainError, Done, Text, ToolUse
 from .companion import Choice, Companion, button_names, wished
 from .low_battery import LowBattery, texts
 
@@ -58,6 +57,7 @@ class Brain:
         self._pinned, self._pinned_stays = "", 0
         self.question = ""                   # what the user has said last: only that may change the notes
         self._used: list[str] = []           # tools of the current answer
+        self._asked = ""                     # the last question of the current answer
         self._questions = 0                  # counts every question, so that a Yes belongs to exactly one
         self._last_turn = 0                  # of the body, across a change of settings
         self._reset()
@@ -226,7 +226,7 @@ class Brain:
                         self._mic.clear()
                     await self._send("state", turn=turn, state=state)
                 case d.Hint(turn, code):
-                    if code in ("brain", "model", "unreached"):
+                    if code not in ("too_short", "not_heard"):
                         await self._send("mood", turn=turn, mood="crying")
                     await self._send("hint", turn=turn, text=self._companion.locale["ui"][code])
                 case d.Transcribe(turn):
@@ -240,7 +240,7 @@ class Brain:
     # -- confirmation -----------------------------------------------------
     async def confirm(self, text: str) -> bool:
         """Show a question and wait for the button. Everything but a pressed Yes is a No: silence, a new press, a lost body."""
-        turn = self._dialog.turn
+        turn, self._asked = self._dialog.turn, text
         if not self._body or self._dialog.state not in (d.State.THINKING, d.State.SPEAKING):
             return False
         self._questions += 1
@@ -249,11 +249,14 @@ class Brain:
         ui = self._companion.locale["ui"]
         await self._send("ask", turn=turn, id=self._questions, text=text, yes=ui["yes"], no=ui["no"], seconds=CONFIRM_S)
         voice = asyncio.create_task(self._say_once(turn, ui["ask_spoken"]))
+        said = "nothing"
         try:
-            return await asyncio.wait_for(decision, CONFIRM_S) is True
+            said = "yes" if await asyncio.wait_for(decision, CONFIRM_S) is True else "no"
+            return said == "yes"
         except (TimeoutError, asyncio.CancelledError):
             return False
         finally:
+            trace.note("question", turn=turn, text=text, answer=said)
             voice.cancel()
             await self._handle(d.Answered(turn))
 
@@ -349,16 +352,17 @@ class Brain:
                     await asyncio.wait([job])
                     raise
             self._mark("heard")
+            trace.note("heard", turn=turn, text=text, seconds=round(len(pcm) / 2 / protocol.MIC_RATE, 1), ms=self._timings().get("heard"))
             await self._handle(d.Heard(turn, text))
         except BrainError as exc:
             log.error("turn %d failed: %s", turn, exc)
-            await self._handle(d.Failed(turn, "model" if isinstance(exc, ModelGone) else "unreached" if isinstance(exc, Unreached) else "brain"))
+            await self._handle(d.Failed(turn, exc.hint))
         except Exception:
             log.exception("turn %d failed", turn)
             await self._handle(d.Failed(turn, "brain"))
 
     async def _answer(self, turn: int, question: str) -> None:
-        parser, sentences = AnswerParser(), asyncio.Queue()
+        parser, sentences, used, over, self._asked = AnswerParser(), asyncio.Queue(), {}, False, ""
         self._used = tools = []
         self._pinned, self._pinned_stays, self._offer, self.question = "", 0, None, question
         speaker = asyncio.create_task(self._speak(turn, sentences))
@@ -375,14 +379,22 @@ class Brain:
                             tools.append(name)
                             await self._send("tool", turn=turn, name=name)
                         case Done(usage):
+                            over = True
+                            used = usage
                             self._count(usage)
             await self._publish(turn, parser.finish(), sentences)
             sentences.put_nowait(None)
             await speaker
+        except asyncio.CancelledError:
+            if not over and hasattr(self._companion.session, "interrupted"):
+                self._companion.session.interrupted(question, self._asked or self._pinned or parser.so_far)
+            trace.note("interrupted", turn=turn, asked=self._asked, over=over)
+            raise
         finally:
             speaker.cancel()
         if not parser.wellformed:
             log.warning("turn %d: the answer broke the say/show contract", turn)
+        trace.note("answer", turn=turn, text=parser.raw, tools=tools, wellformed=parser.wellformed, shown_instead=self._pinned, ms=self._timings(), usage=used)
         await self._send("done", turn=turn, raw=parser.raw, tools=tools, timings=self._timings())
         await self._handle(d.AnswerDone(turn))
 

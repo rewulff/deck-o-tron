@@ -25,6 +25,15 @@ ASKED = {"remember": re.compile(
          "forget": re.compile(r"\b(vergiss|vergesst)\b(?!( das| es| bitte)? nicht)|" + _PLEASE + r"forget\b|\b(lösch|lösche|streich|streiche|delete|remove|erase)\b.*\b" + _NOTE, re.I)}
 
 
+# Notes are plain text and go to the brain with every question. A password from a game is what notes are for; one of an account is not.
+_ACCOUNT = re.compile(r"bank|konto|kredit|girokarte|ec-?karte|paypal|\bsteam|google|\bapple|amazon|e-?mail|wlan|wi-?fi|\b(credit|debit) card|\baccount", re.I)
+_SECRET = re.compile(r"passw[oö]rt|password|geheimzahl|\b(pin|tan)\b", re.I)
+
+
+def is_secret(text: str) -> bool:
+    return bool(_ACCOUNT.search(text) and _SECRET.search(text))
+
+
 class Full(ValueError):
     pass
 

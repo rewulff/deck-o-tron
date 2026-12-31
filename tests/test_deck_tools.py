@@ -43,3 +43,12 @@ def test_a_picture_reaches_the_model_as_a_picture(monkeypatch):
     content = deck_tools.answer({"id": 1, "method": "tools/call", "params": {"name": "look_at_screen"}})["result"]["content"]
     assert content[0] == {"type": "image", "data": "cGlj", "mimeType": "image/jpeg"}
     assert json.loads(content[1]["text"]) == {"done": True, "game": "Hades"}
+
+
+def test_every_setting_that_may_be_changed_by_voice_has_a_name_that_leads_back_to_it(monkeypatch):
+    from deckotron import deck_tools
+    offered = next(t for t in deck_tools.TOOLS if t["name"] == "change_yourself")["inputSchema"]["properties"]
+    told = []
+    monkeypatch.setattr(deck_tools, "ask_hub", lambda request, **_: told.append(request) or {})
+    deck_tools.call("change_yourself", {name: values["enum"][0] for name, values in offered.items()} | {"look": "yes"})
+    assert set(told[0]) == {"do", *deck_tools.BY_VOICE} and "eyes" not in offered
