@@ -43,5 +43,5 @@ On SteamOS Python, libX11, cairo and PipeWire's tools. The source can also use t
 character or product was named in the prompt. The eyes are drawn after our own overlay. The lettering is set in Righteous (Astigmatic, SIL Open Font
 License 1.1); only the finished picture contains it, not the font.
 
-`docs/images/talk.jpg`, `docs/images/ask.jpg` and `docs/images/moods.png`, made on 2026-12-30, are illustrations and not captures of a real game: eyes and bubble are drawn by our own code with
+`docs/images/talk.jpg`, `docs/images/ask.jpg` and `docs/images/moods.png`, made on 2026-12-30, and `docs/images/note.jpg` and `docs/images/recall.jpg`, made on 2027-01-02, are illustrations and not captures of a real game: eyes and bubble are drawn by our own code with
 the font of the Deck, the dialogue is an example, and the scene was generated locally with Z-Image Turbo (Apache-2.0).

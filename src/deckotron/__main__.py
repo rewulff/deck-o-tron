@@ -44,18 +44,18 @@ async def run(args) -> None:
     trace.start(args.runtime, on=(load(args.runtime / "settings.json") or Choice()).trace == "on")
     logging.getLogger().addHandler(trace.Warnings())
     workshop.start(args.runtime, trace.is_on)
-    trace.note("start", version=version(), brain=which.kind, place=which.place, model=which.model or args.model, python=sys.version.split()[0], system=status.system() if status.is_deck() else sys.platform, games=len(games))
+    trace.note("start", version=version(), brain=which.kind, place=which.place, model=which.model or args.model, small=which.is_small, python=sys.version.split()[0], system=status.system() if status.is_deck() else sys.platform, games=len(games))
 
     def think(locale: dict):
         """A new conversation with the chosen brain."""
         more = {"earlier": locale["earlier"], "reminder": locale["reminder"], "hub": str(hub), "notes": lambda: memory.for_the_model(screen.game(), locale["notes"])}
         if which.kind == "claude":
             return ClaudeSession(system_prompt(locale, games), model=args.model, on_limits=partial(note_limits, args.runtime / LIMITS), **more)
-        little = small.is_small(which.model)            # then it chooses first and talks afterwards, with short instructions
+        little = which.is_small            # then it chooses first and talks afterwards, with short instructions
         if which.kind == "anthropic":
             return ClaudeApiSession(system_prompt(locale, games), address=which.address, model=which.model, key_file=which_brain.key_file(args.runtime, which.address),
                                     unknown=locale["ui"]["unknown"], unchanged=locale["ui"]["notes_unchanged"], **more)
-        return HarnessSession(system_prompt(locale, games, small=little), decide_first=little, games=games if little else (), settings=small.settings(which.model), address=which.address, model=which.model, key_file=which_brain.key_file(args.runtime, which.address),
+        return HarnessSession(system_prompt(locale, games, small=little), decide_first=little, games=games if little else (), settings=small.settings(which.model, little), address=which.address, model=which.model, key_file=which_brain.key_file(args.runtime, which.address),
                               unknown=locale["ui"]["unknown"], unchanged=locale["ui"]["notes_unchanged"], **more)
     companion = Companion(think, ears.transcribe, lambda name, speed: Piper(args.runtime / "voices" / f"{name}.onnx", args.runtime / PIPER, speed),
                           args.runtime / "settings.json", which.place)
@@ -130,16 +130,18 @@ def _key(runtime: Path, address: str, key: str | None):
 
 def choose_brain(runtime: Path, changes: list[str]) -> int:
     """Without changes: which brain thinks, as JSON, never the key. "try" lists the models of what comes in as JSON, "use" keeps it. Both read one
-    line from stdin: {"kind", "address", "model", "key" (null: the one that is kept)}, so that a key is never part of a command line."""
+    line from stdin: {"kind", "address", "model", "small" (null: its name tells), "key" (null: the one that is kept)}, so that a key is never part of a command line."""
+    from . import small
     from . import which_brain as w
     now = w.load(runtime)
     if not changes:
         last = w.last(runtime)
-        print(json.dumps(asdict(now) | {"place": now.place, "last": asdict(last) | {"has_key": w.key_file(runtime, last.address) is not None}}))
+        print(json.dumps(asdict(now) | {"place": now.place, "last": asdict(last) | {"has_key": w.key_file(runtime, last.address) is not None},
+                          "sizes": {"pattern": small.SIZE, "largest": small.LARGEST}}))         # with these the menu reads a name as we do
         return 0
     try:
         wish = json.loads(sys.stdin.readline())
-        which, key = w.tidy(str(wish.get("kind")), str(wish.get("address") or ""), str(wish.get("model") or "")), wish.get("key")
+        which, key = w.tidy(str(wish.get("kind")), str(wish.get("address") or ""), str(wish.get("model") or ""), wish.get("small")), wish.get("key")
         if changes == ["use"]:
             if which.kind != "claude" and not which.model:
                 raise ValueError("brain_no_model")

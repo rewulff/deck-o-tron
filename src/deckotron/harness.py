@@ -43,15 +43,35 @@ CHOOSE = ("You operate a Steam Deck and its voice companion Deck-o-Tron, whose o
           "recognition, so words may be garbled. Call the one tool that does what they want or that knows the answer. Only call a tool, write nothing.")
 TALK = {"type": "function", "function": {"name": "just_talk", "description": "Nothing to do and nothing to look up: chat, a joke, thanks, feelings, a question about you or about the notes that stand above. "
         "Also when no other tool fits.", "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}}
+
+
+def _numbers(field: dict) -> list[str]:
+    """The numbers that may stand here beside a word, as text."""
+    return [str(n) for one in field.get("anyOf", []) if one.get("type") == "integer" for n in range(one["minimum"], one["maximum"] + 1)]
+
+
+def numbers_as_text(schema: dict) -> dict:
+    """The arguments, where a number beside a word may come in quotation marks too. Otherwise a small model that opens them out of habit can only go on with the word:
+    Gemma 4 E2B made "unlimited" of a frame rate of forty, 5 of 5 times (fine-tuning session, 2027-01-01)."""
+    return schema | {"properties": {name: field | {"anyOf": [*field["anyOf"], {"enum": numbers}]} if (numbers := _numbers(field)) else field for name, field in schema.get("properties", {}).items()}}
+
+
+def text_as_numbers(arguments: dict, schema: dict) -> dict:
+    """And back, for the tool."""
+    fields = schema.get("properties", {})
+    return {name: int(value) if isinstance(value, str) and value in _numbers(fields.get(name, {})) else value for name, value in arguments.items()}
+
+
 # The same as a grammar, for servers that know one (llama.cpp, vLLM, omlx): one branch for every tool, with its own arguments.
 KNOWN = {**{t["name"]: (t["description"], t["inputSchema"]) for t in TOOLS}, "just_talk": (TALK["function"]["description"], TALK["function"]["parameters"])}
-GRAMMAR = {"anyOf": [{"type": "object", "properties": {"tool": {"const": name}, "arguments": schema}, "required": ["tool", "arguments"], "additionalProperties": False}
+GRAMMAR = {"anyOf": [{"type": "object", "properties": {"tool": {"const": name}, "arguments": numbers_as_text(schema)}, "required": ["tool", "arguments"], "additionalProperties": False}
                      for name, (_, schema) in KNOWN.items()]}
 BY_GRAMMAR = ("\nAnswer with one line of JSON, {\"tool\": name, \"arguments\": {…}}, with only those arguments that the user asked for. The tools:\n"
               + "\n".join(f"- {name}: {what} Arguments: {json.dumps(schema.get('properties', {}), ensure_ascii=False)}" for name, (what, schema) in KNOWN.items()))
 # And for talking: a small model loses the tags sooner or later, and copies its own mistake from then on (Qwen3.5 4B went over to HTML).
 FORM = {"type": "object", "properties": {"say": {"type": "string"}, "show": {"type": "string"}, "mood": {"enum": sorted(MOODS)}}, "required": ["say", "show", "mood"], "additionalProperties": False}
 IN_FORM = "\n(Write it as JSON this time, without tags: {\"say\": …, \"show\": …, \"mood\": …})"
+IN_TAGS = "\n(Write it in exactly this form, with the tags and nothing outside them: <say>…</say><show>…</show><mood>…</mood>)"       # the short persona names the three parts, not the tags
 GOES_ON = re.compile(r'wrong arguments|closest: |"try_next"|call this again|call stop_game|call it again|choose the fitting')         # what a tool says when another step has to follow
 MOVE = "(You have not moved: no tool has done it in this answer. If the human wants you elsewhere, call change_yourself now, then answer. Otherwise answer without saying where you are.)"
 AGAIN = "(That contained foreign characters. Say it again in the same form, only in the language of the question.)"
@@ -242,6 +262,12 @@ def _deeds(messages: list[dict], number: int = 0) -> list[dict]:
     return out
 
 
+def told_how(messages: list[dict], form: str) -> list[dict]:
+    """The talk with a line at its end about the form of the answer."""
+    *before, last = messages
+    return [*before, last | {"content": last["content"] + form}] if last["role"] == "user" and isinstance(last["content"], str) else [*messages, {"role": "user", "content": form.strip()}]
+
+
 class HarnessSession:
     """``key_file`` holds the key, if there is one; ``header`` is where the address wants it. ``unknown`` is shown if the model will not look things up,
     ``unchanged`` if it keeps saying that it has noted or deleted something and has not.
@@ -321,7 +347,8 @@ class HarnessSession:
                 said, held, calls, wrong, raw, shown, usage, bad = "", "", {}, "", "", "", {}, ""
                 in_form = self._decide_first and self._can_schema and self._in_form
                 choosing = [{"role": "system", "content": CHOOSE}, *self._talk[-2:], {"role": "user", "content": (f"{notes}\n\n" if notes else "") + text}]
-                async with aclosing(self._stream(choosing if force and not self._decide_first else messages, last=self._decide_first or turn == ROUNDS - 1,
+                talk = messages if in_form or not self._decide_first else told_how(messages, IN_TAGS)
+                async with aclosing(self._stream(choosing if force and not self._decide_first else talk, last=self._decide_first or turn == ROUNDS - 1,
                                                  force=force and not self._decide_first, more=(TALK,) if force else (), schema=FORM if in_form else None)) as stream:
                     async for delta in stream:
                         usage = delta.get("usage") or usage
@@ -442,7 +469,7 @@ class HarnessSession:
                             break
                 chosen = json.loads(text)
                 if chosen["tool"] in KNOWN:
-                    return chosen["tool"], json.dumps(chosen.get("arguments") or {}, ensure_ascii=False)
+                    return chosen["tool"], json.dumps(text_as_numbers(chosen.get("arguments") or {}, KNOWN[chosen["tool"]][1]), ensure_ascii=False)
             except (ValueError, KeyError, TypeError):
                 if text.lstrip().startswith("{"):         # it does know the grammar and was cut off: this once in the usual way
                     return await self._choose_by_call(talk)
@@ -485,8 +512,7 @@ class HarnessSession:
         if schema:
             body["response_format"] = {"type": "json_schema", "json_schema": {"name": "call", "strict": True, "schema": schema}}
             if schema is FORM:
-                body["messages"] = [*messages[:-1], messages[-1] | {"content": messages[-1]["content"] + IN_FORM}] if messages[-1]["role"] == "user" and isinstance(messages[-1]["content"], str) \
-                    else [*messages, {"role": "user", "content": IN_FORM.strip()}]
+                body["messages"] = told_how(messages, IN_FORM)
         if not last:                # in the last round it has to answer
             body["tools"] = [*self._offered, *more]
             if force and self._can_force:
@@ -507,7 +533,7 @@ class HarnessSession:
                     settings = self._settings
                 if schema is FORM and "response_format" in body:          # then in tags, like everybody else
                     del body["response_format"]
-                    body["messages"], self._in_form = messages, False
+                    body["messages"], self._in_form = told_how(messages, IN_TAGS), False
                     continue
                 if schema and schema is not FORM:
                     raise BrainError("the address knows no grammar") from None

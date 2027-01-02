@@ -5,7 +5,7 @@ import pytest
 
 from deckotron import mate as m
 from deckotron.companion import LOCALES
-from deckotron.memory import LENGTH, MOST, Memory
+from deckotron.memory import LENGTH, MOST, Memory, same_subject
 
 WORDS, UI = LOCALES["de-DE"]["notes"], LOCALES["de-DE"]["ui"]
 
@@ -82,6 +82,31 @@ async def test_a_correction_replaces_the_old_note_and_can_be_taken_back(memory):
     assert [n["text"] for n in memory.notes()] == ["Der Code ist 4712"]
     offers[0][2]()
     assert memory.notes() == [old]
+
+
+@pytest.mark.parametrize("answer", [True, False])
+async def test_a_note_about_something_else_never_takes_the_place_of_another(memory, answer):
+    """Recognition made "Statt Escape Simulator 2" of "Starte …", and the model wanted that instead of a code (2027-01-01). Even a Yes does not lose the code."""
+    code = memory.add("Code 9314, rückwärts eingeben")
+    mate, asked = rig(memory, "Statt Escape Simulator 2", answer=answer)
+    told = await mate.answer({"do": "remember", "text": "Statt Escape Simulator 2", "about": "user", "instead_of": [code["id"]]})
+    assert code in memory.notes() and len(memory.notes()) == 1 + answer and "9314" not in asked[0]
+    assert not answer or told["still_noted"] == [code["text"]]
+
+
+async def test_the_question_before_replacing_says_first_what_goes(memory):
+    old = memory.add("Der Code ist 4711")
+    mate, asked = rig(memory, "Nein, der Code ist 4712", answer=False)
+    await mate.answer({"do": "remember", "text": "Der Code ist 4712", "about": "user", "instead_of": [old["id"]]})
+    assert memory.notes() == [old] and asked[0].index("4711") < asked[0].index("4712")
+
+
+@pytest.mark.parametrize("old, new, same", [
+    ("Wrack liegt auf 340 Metern Tiefe", "Wrack liegt auf 430 Metern Tiefe", True), ("Lampe drei ist rot", "Die Lampen: rot, blau", True), ("Der Code ist 4711", "4712", True), ("Der Code ist 4711", "Tresorcode 4712", True),
+    ("Festival starts on day 13", "Festival starts on day 16", True), ("Trinkt beim Spielen immer Tee", "Trinkt beim Spielen immer Kaffee", True),
+    ("Der Code ist 4711", "Statt Escape Simulator 2", False), ("Der Safe ist hinter dem Bild", "Der Code ist 4711", False), ("The code is 90210", "The safe is behind the painting", False)])
+def test_what_counts_as_the_same_subject(old, new, same):
+    assert same_subject(old, new) is same
 
 
 async def test_forgetting_shows_what_is_gone_and_can_be_taken_back(memory):

@@ -16,6 +16,10 @@ def test_the_same_model_gets_the_same_settings_whatever_the_server_calls_it():
     assert settings("gemma4:e4b") == settings("local-llm/gemma-4-E4B-it-MLX-4bit") != {}
 
 
+def test_the_user_knows_better_than_the_name():
+    assert settings("gemma4:latest") == {} and settings("gemma4:latest", True) == settings("gemma4:e4b") and settings("gemma4:e4b", False) == {}
+
+
 def test_large_models_are_asked_as_before():
     body = {"model": "x", "messages": [], "temperature": 1}
     assert settings("Qwen4-35B-A3B") == settings("deepseek-flash") == {} and tuned(body, {}) == body

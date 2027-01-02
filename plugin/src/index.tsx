@@ -39,8 +39,8 @@ const installClaude = callable<[], string>("install_claude");
 type Kind = "claude" | "anthropic" | "openai" | "own";
 const KINDS: Kind[] = ["anthropic", "openai", "own", ...(CLAUDE_CODE ? (["claude"] as Kind[]) : [])];
 const SMALL: Partial<Record<Kind, string>> = { anthropic: "Claude Haiku", openai: "GPT-6 Luna" };         // which one exactly is decided by which_brain.py
-type Brain = { kind: Kind; address: string; model: string; place: string; last: { kind: Kind; address: string; model: string; has_key: boolean } };
-type Wish = { kind: Kind; address: string; model: string; key: string | null; phone?: boolean };
+type Brain = { kind: Kind; address: string; model: string; place: string; last: { kind: Kind; address: string; model: string; small?: boolean | null; has_key: boolean }; sizes?: { pattern: string; largest: number } };
+type Wish = { kind: Kind; address: string; model: string; small: boolean | null; key: string | null; phone?: boolean };
 type Phone = { link?: string; got?: string; problem?: string };
 const getBrain = callable<[], Brain>("brain");
 const brainModels = callable<[wish: Wish], { models?: string[]; known?: boolean; problem?: string }>("brain_models");
@@ -300,12 +300,21 @@ function Key({ ui, kind, kept, value, phone, onType, onPhone }: { ui: Texts; kin
   );
 }
 
+/** Whether the name of a model says that it is a small one. The rule comes from small.py, so there is only one. */
+const smallByName = (model: string, sizes: Brain["sizes"]) => {
+  const found = sizes ? [...model.toLowerCase().matchAll(new RegExp(sizes.pattern, "g"))].map((hit) => Number(hit[1])) : [];
+  return found.length > 0 && Math.max(...found) <= sizes!.largest;
+};
+
 /** Choose who thinks. The key goes to our program and is never sent back. */
 function BrainWindow({ ui, brain, closeModal, onDone }: { ui: Texts; brain: Brain; closeModal?: () => void; onDone: () => void }) {
   const [kind, setKind] = useState<Kind>(KINDS.includes(brain.kind) ? brain.kind : KINDS[0]);
   const [address, setAddress] = useState(brain.last.kind === "own" ? brain.last.address : "");
   const [key, setKey] = useState("");
-  const [model, setModel] = useState(brain.last.kind === "own" && brain.kind === "own" ? brain.last.model : "");
+  const again = brain.last.kind === "own" && brain.kind === "own";
+  const [model, nameModel] = useState(again ? brain.last.model : "");
+  const [little, setLittle] = useState<boolean | null>(again ? brain.last.small ?? null : null);          // null: nobody has touched the switch, the name tells
+  const setModel = (name: string) => { if (name !== model) setLittle(null); nameModel(name); };          // what was said about one model is not true of the next
   const [models, setModels] = useState<string[]>([]);
   const [known, setKnown] = useState(false);
   const [problem, setProblem] = useState("");
@@ -315,7 +324,7 @@ function BrainWindow({ ui, brain, closeModal, onDone }: { ui: Texts; brain: Brai
   useEffect(() => () => { phoneStop(); }, []);
   const small = SMALL[kind];
   const kept = brain.last.has_key && kind === brain.last.kind && (kind !== "own" || address === brain.last.address);
-  const wish: Wish = { kind, address, model, key: key || (kept ? null : ""), ...(phone.got ? { phone: true } : {}) };
+  const wish: Wish = { kind, address, model, small: kind === "own" ? little : null, key: key || (kept ? null : ""), ...(phone.got ? { phone: true } : {}) };
   const host = kind === "openai" ? "OpenAI" : kind === "anthropic" ? "Anthropic" : address.replace(/^https?:\/\//, "").split(/[/:]/)[0] || "…";
 
   const run = async (job: () => Promise<{ problem?: string }>) => {
@@ -359,6 +368,7 @@ function BrainWindow({ ui, brain, closeModal, onDone }: { ui: Texts; brain: Brai
                   if (told.models) { setModels(told.models); setKnown(!!told.known); if (!model.trim()) setModel(told.models[0] ?? ""); }
                   return told;
                 })}>{ui.brain_look}</DialogButton>
+                {kind === "own" && <ToggleField label={ui.brain_little} description={ui.brain_little_what} checked={little ?? smallByName(model, brain.sizes)} onChange={setLittle} />}
               </>
             )}
             <p style={{ fontSize: "13px" }}>{ui.brain_what.replace("{where}", host)}</p>
@@ -515,15 +525,17 @@ function Content() {
 
   const { ui, settings, options } = about;
   const on = state === "awake" || state === "waking";
-  const nobody = brain !== undefined && !KINDS.includes(brain.kind);         // nothing chosen yet
+  // Nothing chosen yet. Whoever has set up Claude Code by hand has chosen: it is not offered here, but it is not hidden either.
+  const nobody = brain !== undefined && !KINDS.includes(brain.kind) && !(brain.kind === "claude" && account?.signed_in);
   const claude_thinks = CLAUDE_CODE && (!brain || brain.kind === "claude");
+  const by_hand = !CLAUDE_CODE && brain?.kind === "claude";
   const signedOut = claude_thinks && account !== undefined && !account.signed_in;
   const version = update && <Version ui={ui} update={update} check={() => checkUpdate(true)} />;
   const brains = brain && ui.brain_title && (
       <PanelSection title={ui.brain_title}>
         <PanelSectionRow>
           <Field label={nobody ? ui.brain_none : ui[`brain_${brain.kind}`]} focusable
-                 description={claude_thinks || nobody ? undefined : ui.brain_now.replace("{model}", brain.model)} />
+                 description={claude_thinks || by_hand || nobody ? undefined : ui.brain_now.replace("{model}", brain.model)} />
         </PanelSectionRow>
         <PanelSectionRow>
           <ButtonItem layout="below" onClick={() => showModal(<BrainWindow ui={ui} brain={brain} onDone={refreshBrain} />)}>{nobody ? ui.brain_choose : ui.brain_change}</ButtonItem>

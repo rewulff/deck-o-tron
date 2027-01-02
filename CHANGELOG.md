@@ -2,6 +2,17 @@
 
 What changes for you, newest first. Every version stays available under [Releases](https://github.com/rewulff/deck-o-tron/releases).
 
+## 0.12.5 (2027-01-02)
+
+**New**
+- With a model at your own address there is a switch "Small model". So a small one whose name does not tell its size ("gemma4:latest") gets the short instructions it needs.
+
+**Better**
+- A note can only be replaced by one about the same thing. A misheard sentence had taken the place of a code. Before it replaces a note it says first which one goes.
+- With a small model at an address that knows no fixed form of answer it speaks again. It had stayed silent and shown "say:" and "show:" in the bubble.
+- "Set the frame rate to forty" no longer becomes "unlimited" with very small models.
+- The menu shows a brain that was set up by hand, and its switch works again with it.
+
 ## 0.12.1 (2026-12-31)
 
 **New**

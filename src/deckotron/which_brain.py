@@ -1,7 +1,7 @@
 """Which brain thinks: Claude or OpenAI with an API key of the user, an address of their own that speaks OpenAI's protocol, or Claude Code (what counts as long
 as nothing was chosen; the published menu does not offer it, see plugin/src/features.ts).
 
-Side effects: keeps kind, address and model in ``brain.json`` and the key in ``brain.key``, which only the user of the Deck can read. The key is never
+Side effects: keeps kind, address, model and whether it is a small one in ``brain.json`` and the key in ``brain.key``, which only the user of the Deck can read. The key is never
 printed, logged or shown again. It belongs to one address and is used for no other; going back to Claude Code for a while keeps both.
 """
 import json
@@ -12,6 +12,8 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from .small import is_small
 
 KINDS, OPENAI, ANTHROPIC = ("claude", "anthropic", "openai", "own"), "https://api.openai.com/v1", "https://api.anthropic.com/v1"
 # Small, cheap and quick is enough for two short sentences, and somebody pays for every question. Kept as "" in the file, so that an update can bring the next one.
@@ -24,11 +26,17 @@ class Which:
     kind: str = "claude"
     address: str = ""
     model: str = ""
+    small: bool | None = None           # what the user says about a model at their own address; None: its name tells
 
     @property
     def place(self) -> str:
         """Where the words go, for the texts that say so."""
         return {"claude": "Anthropic", "anthropic": "Anthropic", "openai": "OpenAI"}.get(self.kind) or urlsplit(self.address).hostname or "?"
+
+    @property
+    def is_small(self) -> bool:
+        """Whether it is asked in small steps, see ``small.py``."""
+        return is_small(self.model) if self.small is None else self.small
 
 
 def _stored(runtime: Path) -> dict:
@@ -40,10 +48,10 @@ def _stored(runtime: Path) -> dict:
 
 def _which(values: object) -> Which:
     with suppress(TypeError, ValueError, KeyError):
-        which = Which(**{name: values[name] for name in ("kind", "address", "model")})
+        which = Which(**{name: values[name] for name in ("kind", "address", "model")}, small=values.get("small"))
         if not which.model and which.kind in SUGGESTED:
             which = replace(which, model=SUGGESTED[which.kind])
-        if which.kind in KINDS and all(isinstance(value, str) for value in asdict(which).values()):
+        if which.kind in KINDS and all(isinstance(value, str) for value in (which.kind, which.address, which.model)) and which.small in (None, True, False):
             return which
     return Which()
 
@@ -99,7 +107,7 @@ def save(runtime: Path, which: Which, key: str | None = None) -> None:
     part.replace(runtime / "brain.json")
 
 
-def tidy(kind: str, address: str, model: str) -> Which:
+def tidy(kind: str, address: str, model: str, small: bool | None = None) -> Which:
     """What the user has typed, or ValueError with a key of the locale file."""
     from .harness import allowed
     if kind == "claude":
@@ -109,7 +117,7 @@ def tidy(kind: str, address: str, model: str) -> Which:
         raise ValueError("brain_bad_address")
     if not urlsplit(address).path:
         address += "/v1"
-    return Which(kind, address, model.strip() or SUGGESTED.get(kind, ""))
+    return Which(kind, address, model.strip() or SUGGESTED.get(kind, ""), small if kind == "own" and isinstance(small, bool) else None)
 
 
 def models(which: Which, key: Path | None) -> list[str]:

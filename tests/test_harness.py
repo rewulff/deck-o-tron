@@ -112,6 +112,25 @@ async def test_a_small_model_sees_the_talk_as_before(server):
     assert not any("tool_calls" in m for m in asked[-1][0]["messages"])
 
 
+@pytest.mark.parametrize(("said", "meant"), [({"frame_rate": "40"}, {"frame_rate": 40}), ({"frame_rate": 40, "tdp_watts": "8"}, {"frame_rate": 40, "tdp_watts": 8}),
+                                             ({"frame_rate": "unlimited", "tdp_watts": "off"}, {"frame_rate": "unlimited", "tdp_watts": "off"})])
+async def test_a_small_model_may_put_a_number_in_quotation_marks(server, said, meant):
+    """Else the form leaves it only "unlimited" or "off" once it has opened them."""
+    address, script, asked = server
+    script += [chosen("change_performance", **said), words('{"say": "Ja.", "show": "Ja.", "mood": "neutral"}')]
+    session = h.HarnessSession("P", address=address, model="m", decide_first=True)
+    await ask(session, "Stell die Bildrate auf vierzig")
+    await session.close()
+    [form] = [b["properties"]["arguments"]["properties"] for b in asked[0][0]["response_format"]["json_schema"]["schema"]["anyOf"] if b["properties"]["tool"]["const"] == "change_performance"]
+
+    def fits(value, field):
+        return any(value in one.get("enum", [one.get("const")]) if "type" not in one else type(value) is int and one["minimum"] <= value <= one["maximum"] for one in field["anyOf"])
+    assert all(fits(value, form[name]) for name, value in said.items())
+    assert not any(fits(value, form["frame_rate"]) for value in ("500", 500, "lots", "off"))
+    [call] = [m["tool_calls"][0]["function"] for m in asked[1][0]["messages"] if m.get("tool_calls")]
+    assert json.loads(call["arguments"]) == meant
+
+
 async def test_only_our_tools_and_only_so_many_rounds(server):
     address, script, asked = server
     script += [tool("bash", '{"command": "rm"}'), tool("deck_status", "{broken"), *[tool("deck_status")] * (h.ROUNDS - 3), words("<say>Gut.</say>")]
@@ -325,6 +344,20 @@ async def test_without_a_grammar_the_tool_is_asked_for_in_the_usual_way(server, 
     assert (await ask(session, "Danke."))[0] == "<say>Gern.</say>" and "response_format" not in asked[-2][0]         # it is not tried again
     assert "thinking" in asked[-1][0]
     await session.close()
+
+
+async def test_without_a_grammar_a_small_model_is_told_the_tags(server):
+    """Its short persona only names say, show and mood: DeepSeek-Flash wrote "say: … show: …", so nothing was spoken (2027-01-02)."""
+    address, script, asked = server
+    no = (400, {}, b"response_format is not supported")
+    script += [no, tool("just_talk"), words("<say>Gern.</say>"), tool("deck_status"), words(GOOD), chosen("just_talk"), no, words("<say>Gern.</say>")]
+    session = h.HarnessSession("P", address=address, model="m", decide_first=True)
+    for question in ("Danke.", "Und jetzt?"):
+        await ask(session, question)
+        assert "<say>" in asked[-1][0]["messages"][-1]["content"] and "JSON" not in asked[-1][0]["messages"][-1]["content"]
+    await session.close()
+    await ask(h.HarnessSession("P", address=address, model="m", decide_first=True), "Danke.")          # only the form of the answer is refused
+    assert "<say>" in asked[-1][0]["messages"][-1]["content"] and "JSON" not in asked[-1][0]["messages"][-1]["content"]
 
 
 async def test_the_next_step_that_a_tool_asks_for_is_taken(server, monkeypatch):

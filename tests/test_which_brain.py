@@ -2,13 +2,18 @@
 import http.server
 import io
 import json
+import re
+import shutil
 import stat
+import subprocess
 import threading
+from pathlib import Path
 
 import pytest
 
 from deckotron import __main__ as main
 from deckotron import which_brain as w
+from deckotron.small import is_small
 
 HOME = "http://192.168.1.20:8080"
 
@@ -93,12 +98,41 @@ def test_the_menu_tries_keeps_and_shows_it_without_the_key(shop, menu, tmp_path)
     assert menu("try", kind="own", address=address.replace("/v1", "/empty/v1"), key="good") == {"problem": "brain_no_list"}
     assert menu("use", kind="own", address=address, key="good") == {"problem": "brain_no_model"}
     assert menu("use", kind="own", address=address, key="good", model="a") == {}
-    assert menu(None) == {"kind": "own", "address": address, "model": "a", "place": "127.0.0.1",
-                          "last": {"kind": "own", "address": address, "model": "a", "has_key": True}}
+    assert menu(None) == {"kind": "own", "address": address, "model": "a", "small": None, "place": "127.0.0.1",
+                          "last": {"kind": "own", "address": address, "model": "a", "small": None, "has_key": True}, "sizes": menu(None)["sizes"]}
     assert menu("try", kind="own", address=address, key=None)["models"] == ["a", "b"]           # with the one that is kept
     menu("try", kind="own", address=address.replace("127.0.0.1", "localhost"), key=None)
     assert asked[-1] is None                                                                    # another address does not get it
     assert menu("use", kind="claude") == {} and (menu(None)["kind"], menu(None)["last"]["has_key"]) == ("claude", True)
+
+
+def test_the_switch_has_the_last_word_and_without_it_the_name_tells(menu, tmp_path):
+    for model, said, small in (("gemma4:latest", None, False), ("gemma4:latest", True, True), ("gemma4:e4b", None, True), ("gemma4:e4b", False, False), ("m", "yes", False)):
+        assert menu("use", kind="own", address=HOME, key="", model=model, small=said) == {}
+        assert w.load(tmp_path).is_small is small
+    menu("use", kind="own", address=HOME, key="", model="gemma4:latest", small=True)
+    menu("use", kind="claude")
+    assert menu(None)["last"]["small"] is True and not w.load(tmp_path).is_small           # it is offered again as it was
+    menu("use", kind="own", address=HOME, key="", model="another")
+    assert not w.load(tmp_path).is_small
+
+
+def test_a_choice_from_before_the_switch_goes_on(tmp_path):
+    for model, small in (("qwen3.5:4b", True), ("deepseek-flash", False)):
+        (tmp_path / "brain.json").write_text(json.dumps({"kind": "own", "address": HOME + "/v1", "model": model}))
+        assert (w.load(tmp_path).model, w.load(tmp_path).is_small) == (model, small)
+
+
+def test_the_menu_reads_a_name_as_we_do(menu):
+    """The rule goes to the menu as text and is used by JavaScript there."""
+    node, names = shutil.which("node"), ["gemma4:e4b", "gemma4:latest", "Qwen4-35B-A3B", "some-model-4bit", "gemma-4-12B-it", "Bonsai-1.7B", "deepseek-r1:8b", ""]
+    if not node:
+        pytest.skip("needs node")
+    rule = re.search(r"const smallByName = .*?\n};", (Path(__file__).parents[1] / "plugin/src/index.tsx").read_text(encoding="utf-8"), re.S).group()
+    rule = rule.replace("model: string, sizes: Brain[\"sizes\"]", "model, sizes").replace("sizes!", "sizes")
+    script = f"{rule} console.log(JSON.stringify({json.dumps(names)}.map((name) => smallByName(name, {json.dumps(menu(None)['sizes'])}))))"
+    said = json.loads(subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout)
+    assert said == [is_small(name) for name in names] and True in said and False in said
 
 
 def test_nobody_at_home(menu):

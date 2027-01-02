@@ -34,6 +34,21 @@ def is_secret(text: str) -> bool:
     return bool(_ACCOUNT.search(text) and _SECRET.search(text))
 
 
+# Words that say nothing about what a note is about.
+_EMPTY = set("""der die das den dem des ein eine einen einem einer und oder aber auch nicht kein keine ist sind war hat haben wird muss kann soll bei mit auf für von vom zum zur aus nach vor über unter
+ doch jetzt nur noch mal dann hier dort statt anstatt sondern nein ich mir mich mein meine dir dich dein deine merk merke merkt ihr notier notiere notiert schreib schreibe man sich als wie was alt neu
+ the and but not are was has have had will must can should with for from its now only then here there instead remember note write down that this than you your one new old""".split())
+
+
+def same_subject(old: str, new: str) -> bool:
+    """Whether a note may take the place of another: they share a word that means something. Recognition once made "Statt Escape Simulator 2" of "Starte …", and that would have replaced a code
+    (2027-01-01). A new text that is only a value ("4712") has no subject of its own and may."""
+    def words(text: str) -> set[str]:
+        return {word for word in re.findall(r"[^\W\d_]{3,}", text.casefold()) if word not in _EMPTY}
+    before, after = words(old), words(new)
+    return not after or any(a == b or min(len(a), len(b)) >= 4 and (a in b or b in a) for a in before for b in after)
+
+
 class Full(ValueError):
     pass
 

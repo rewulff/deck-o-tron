@@ -262,7 +262,7 @@ class Plugin:
         return (await ask("tour"))[0]
 
     async def brain(self) -> dict:
-        """Which brain thinks: kind, address, model, place, the last one that was not Claude Code, and whether there is a key for it; never the key itself."""
+        """Which brain thinks: kind, address, model, whether that is a small one, place, the last one that was not Claude Code, and whether there is a key for it; never the key itself."""
         worked, said = await ask("brain") if PROGRAM.is_file() else (False, "")
         return json.loads(said) if worked else {"kind": "claude", "address": "", "model": "", "place": "Anthropic", "last": {"kind": "claude", "address": "", "model": "", "has_key": False}}
 

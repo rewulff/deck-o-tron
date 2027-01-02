@@ -50,6 +50,8 @@ It has a character: a small megalomaniac with nine moods, from burning eyes to t
 **In the menu:** volume, place and color of the eyes, how long eyes and bubble stay, the talk button (also as a combination with View, if the game needs the
 back buttons), battery alert, whether it may look at the game, language, your notes, the brain, a developer mode, updates and the tour.
 
+<p align="center"><img src="docs/images/note.jpg" alt="Illustration, not a real game: four colored lamps over a vault door, and a bubble that notes their order: red, blue, blue, green" width="49%"> <img src="docs/images/recall.jpg" alt="Illustration, not a real game: the colors are gone, the player asks for the order of the lamps and gets it back, with a remark about pen and paper" width="49%"></p>
+
 <p align="center"><img src="docs/images/talk.jpg" alt="Illustration, not a real game: eyes in the corner and a bubble with the question how much battery is left, and the answer" width="49%"> <img src="docs/images/ask.jpg" alt="Illustration, not a real game: the question whether to set the frame rate to 40, with L4 for Yes and R4 for No" width="49%"></p>
 
 <p align="center"><img src="docs/images/moods.png" alt="Nine moods in six colors: amused, doubtful, alarmed, smug with flames, neutral, crying with tears, annoyed, kind, delighted" width="60%"></p>

@@ -36,7 +36,8 @@ the usual tool calls, and small models get worse.
 
 ## What Deck-o-Tron does by itself
 
-It reads from the name of the model whether it is small, up to 12 billion parameters ("4b", "E4B", "12B"). **So do not rename a model in a way that hides its size.** A small one
+It reads from the name of the model whether it is small, up to 12 billion parameters ("4b", "E4B", "12B"). If the name does not tell ("gemma4:latest"),
+turn on the switch **"Small model"** where you choose the brain; it has the last word. A small one
 
 - first chooses what to do, with a short instruction and only from what exists, and then talks, with instructions a sixth as long,
 - answers in a fixed form, so that nothing falls apart,

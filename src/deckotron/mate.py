@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import trace
 from .deck.trouble import harmless
-from .memory import ASKED, LENGTH, Memory, is_secret, tidy
+from .memory import ASKED, LENGTH, Memory, is_secret, same_subject, tidy
 
 log = logging.getLogger(__name__)
 
@@ -200,8 +200,9 @@ class Mate:
         if game and text.casefold().startswith(game.casefold()):         # the game is noted anyway
             text = text[len(game):].lstrip(" :,-–") or text
         old = [n for n in await asyncio.to_thread(memory.notes) if n["id"] in (instead_of or []) and n["game"] == game]
+        other, old = [n for n in old if not same_subject(n["text"], text)], [n for n in old if same_subject(n["text"], text)]          # a note about something else is no correction: both stay
         replaced = " " + ui["note_instead"].format(text=several(old)) if old else ""
-        if not await self._wanted("remember", ui["ask_note"].format(text=tidy(text)[:LENGTH]) + replaced):
+        if not await self._wanted("remember", ui["ask_replace" if old else "ask_note"].format(text=tidy(text)[:LENGTH], old=several(old))):
             raise Refused("the user did not want it noted")
         try:
             note = await asyncio.to_thread(memory.add, text, game, [n["id"] for n in old])
@@ -214,7 +215,8 @@ class Mate:
         shown = (ui["noted_game"].format(game=game) if game else ui["noted"]) + " " + note["text"] + replaced
         if self._offer:
             await self._offer(shown, ui["note_undo"], take_back)
-        return {"done": True, "noted": note["text"], "about": game or "the user", "note": "the bubble shows it already; answer in one short sentence"}
+        stays = {"still_noted": [n["text"] for n in other], "hint": "that is about something else, so it was not replaced; if the user wants it gone, call forget"} if other else {}
+        return {"done": True, "noted": note["text"], "about": game or "the user", "note": "the bubble shows it already; answer in one short sentence"} | stays
 
     async def forget(self, ids: list) -> dict:
         memory, ui = self._notebook(), self._ui()
